@@ -157,7 +157,7 @@ export function computePrice(cart: CartInput, config: SimConfig): PriceResult {
   const winner = best as Candidate;
 
   const separateSum = computeSeparateSum(cart, config, winner.actualHours);
-  const totalWithDiscount = Math.round(winner.total * (1 - config.discountToday));
+  const totalWithDiscount = applyDiscount(winner.total, config);
   const kaspiMonthly = Math.ceil(winner.total / config.kaspiMonths);
   const savings = Math.max(0, separateSum - winner.total);
 
@@ -174,6 +174,11 @@ export function computePrice(cart: CartInput, config: SimConfig): PriceResult {
     matchedPackageId: winner.matchedPackageId,
     componentIds: winner.componentIds,
   };
+}
+
+/** 10%-off-today math, extracted so every price tag (roulette cards included) uses identical rounding. */
+export function applyDiscount(price: number, config: SimConfig): number {
+  return Math.round(price * (1 - config.discountToday));
 }
 
 /** What the cart would cost with zero packages, at the quantity actually delivered (actualHours). */
@@ -207,12 +212,8 @@ export interface LessonsPerWeek {
   everyNWeeks: number | null;
 }
 
-export function lessonsPerWeek(
-  hours: number,
-  hasCertificate: boolean,
-  config: SimConfig,
-): LessonsPerWeek {
-  const weeks = hasCertificate ? config.timeline.practiceWeeksWithCertificate : config.timeline.practiceWeeksFromScratch;
+export function lessonsPerWeek(hours: number, config: SimConfig): LessonsPerWeek {
+  const weeks = config.timeline.practiceWeeksFromScratch;
   if (hours <= 0) return { perWeek: 0, everyNWeeks: null };
   const perWeek = hours / weeks;
   if (perWeek >= 1) return { perWeek: Math.round(perWeek), everyNWeeks: null };

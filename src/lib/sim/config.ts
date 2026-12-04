@@ -11,7 +11,7 @@ export const SIM_CONFIG: SimConfig = {
   kaspiMonths: 24,
 
   separate: {
-    theory: 49000,
+    theory: 35000,
     med073: 10000,
     pdd: 13000,
     hour: { auto: 10000, manual: 13000 },
@@ -35,19 +35,15 @@ export const SIM_CONFIG: SimConfig = {
 
   timeline: {
     fromScratchMonths: 4,
-    withCertificateMonths: 2,
     practiceWeeksFromScratch: 12,
-    practiceWeeksWithCertificate: 8,
   },
 
-  // TODO(owner): confirm the real pass threshold (currently 0 = zero errors allowed)
-  // and replace the placeholder exercise names in locales/ru.ts + locales/kk.ts.
+  // TODO(owner): replace the placeholder exercise names in locales/ru.ts + locales/kk.ts.
   exam: {
-    maxErrorsToPass: 0,
     exerciseIds: ["ex1", "ex2", "ex3", "ex4", "ex5", "ex6"],
   },
 
-  // Files must live under public/sim/videos/ (not sim/videos/) to be servable by Next.js.
+  // Files must live under public/sim/videos/ and public/sim/images/ (not sim/videos/) to be servable by Next.js.
   videos: {
     certificate: "/sim/videos/certificate.mp4",
     med073: "/sim/videos/med073.mp4",
@@ -55,5 +51,8 @@ export const SIM_CONFIG: SimConfig = {
     theoryExam: "/sim/videos/theory-exam.mp4",
     practiceExam: "/sim/videos/practice-exam.mp4",
     license: "/sim/videos/license.mp4",
+  },
+  images: {
+    routeSchema: "/sim/images/route-schema.png",
   },
 };

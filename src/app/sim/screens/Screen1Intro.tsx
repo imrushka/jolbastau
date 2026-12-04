@@ -1,9 +1,11 @@
 "use client";
 
+import { motion } from "framer-motion";
+import { Gauge, Car, Timer } from "lucide-react";
 import { useSimDispatch, useSimState } from "../state/sim-context";
 import { useSimLang } from "../state/use-sim-lang";
-import { BigButton } from "../components/ui/BigButton";
 import type { Experience, Transmission, Urgency } from "@/lib/sim/types";
+import { text, layout } from "../styles";
 
 export function Screen1Intro() {
   const { answers } = useSimState();
@@ -12,68 +14,87 @@ export function Screen1Intro() {
   const s = t.screen1;
 
   return (
-    <div className="flex h-full flex-col px-16 pb-10 pt-28">
-      <h1 className="text-[56px] font-bold">{s.title}</h1>
+    <div className={`flex h-full flex-col ${layout.page}`}>
+      <motion.h1
+        initial={{ opacity: 0, y: 8 }}
+        animate={{ opacity: 1, y: 0 }}
+        className={text.display}
+      >
+        {s.title}
+      </motion.h1>
 
-      <div className="mt-6 grid flex-1 grid-cols-2 grid-rows-2 gap-6">
-        <QuestionBlock title={s.q1}>
-          <BigButton size="md" active={answers.experience === "none"} onClick={() => dispatch({ type: "ANSWER", patch: { experience: "none" as Experience } })}>
+      <div className="mt-10 grid flex-1 grid-cols-3 gap-6">
+        <QuestionBlock delay={0.05} icon={<Gauge size={26} />} title={s.q1}>
+          <Choice active={answers.experience === "none"} onClick={() => dispatch({ type: "ANSWER", patch: { experience: "none" as Experience } })}>
             {s.q1_none}
-          </BigButton>
-          <BigButton size="md" active={answers.experience === "little"} onClick={() => dispatch({ type: "ANSWER", patch: { experience: "little" as Experience } })}>
+          </Choice>
+          <Choice active={answers.experience === "little"} onClick={() => dispatch({ type: "ANSWER", patch: { experience: "little" as Experience } })}>
             {s.q1_little}
-          </BigButton>
-          <BigButton size="md" active={answers.experience === "confident"} onClick={() => dispatch({ type: "ANSWER", patch: { experience: "confident" as Experience } })}>
+          </Choice>
+          <Choice active={answers.experience === "confident"} onClick={() => dispatch({ type: "ANSWER", patch: { experience: "confident" as Experience } })}>
             {s.q1_confident}
-          </BigButton>
+          </Choice>
         </QuestionBlock>
 
-        <QuestionBlock title={s.q2}>
-          <BigButton size="md" active={answers.transmission === "auto"} onClick={() => dispatch({ type: "ANSWER", patch: { transmission: "auto" as Transmission } })}>
+        <QuestionBlock delay={0.15} icon={<Car size={26} />} title={s.q2}>
+          <Choice active={answers.transmission === "auto"} onClick={() => dispatch({ type: "ANSWER", patch: { transmission: "auto" as Transmission } })}>
             {s.q2_auto}
-          </BigButton>
-          <BigButton size="md" active={answers.transmission === "manual"} onClick={() => dispatch({ type: "ANSWER", patch: { transmission: "manual" as Transmission } })}>
+          </Choice>
+          <Choice active={answers.transmission === "manual"} onClick={() => dispatch({ type: "ANSWER", patch: { transmission: "manual" as Transmission } })}>
             {s.q2_manual}
-          </BigButton>
+          </Choice>
         </QuestionBlock>
 
-        <QuestionBlock title={s.q3}>
-          <BigButton size="md" active={answers.urgency === "asap"} onClick={() => dispatch({ type: "ANSWER", patch: { urgency: "asap" as Urgency } })}>
+        <QuestionBlock delay={0.25} icon={<Timer size={26} />} title={s.q3}>
+          <Choice active={answers.urgency === "asap"} onClick={() => dispatch({ type: "ANSWER", patch: { urgency: "asap" as Urgency } })}>
             {s.q3_asap}
-          </BigButton>
-          <BigButton size="md" active={answers.urgency === "3months"} onClick={() => dispatch({ type: "ANSWER", patch: { urgency: "3months" as Urgency } })}>
-            {s.q3_3months}
-          </BigButton>
-          <BigButton size="md" active={answers.urgency === "noRush"} onClick={() => dispatch({ type: "ANSWER", patch: { urgency: "noRush" as Urgency } })}>
+          </Choice>
+          <Choice active={answers.urgency === "noRush"} onClick={() => dispatch({ type: "ANSWER", patch: { urgency: "noRush" as Urgency } })}>
             {s.q3_noRush}
-          </BigButton>
-        </QuestionBlock>
-
-        <QuestionBlock title={s.q4} hint={s.q4_hint}>
-          <BigButton size="md" active={answers.have.none} onClick={() => dispatch({ type: "TOGGLE_HAVE", key: "none" })}>
-            {s.q4_none}
-          </BigButton>
-          <BigButton size="md" active={answers.have.certificate} onClick={() => dispatch({ type: "TOGGLE_HAVE", key: "certificate" })}>
-            {s.q4_certificate}
-          </BigButton>
-          <BigButton size="md" active={answers.have.med073} onClick={() => dispatch({ type: "TOGGLE_HAVE", key: "med073" })}>
-            {s.q4_med073}
-          </BigButton>
-          <BigButton size="md" active={answers.have.theoryPassed} onClick={() => dispatch({ type: "TOGGLE_HAVE", key: "theoryPassed" })}>
-            {s.q4_theoryPassed}
-          </BigButton>
+          </Choice>
         </QuestionBlock>
       </div>
     </div>
   );
 }
 
-function QuestionBlock({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+function QuestionBlock({
+  title,
+  icon,
+  delay,
+  children,
+}: {
+  title: string;
+  icon: React.ReactNode;
+  delay: number;
+  children: React.ReactNode;
+}) {
   return (
-    <div className="flex flex-col rounded-2xl bg-white/5 p-6">
-      <h2 className="text-[30px] font-semibold">{title}</h2>
-      {hint && <p className="mt-1 text-[18px] text-white/60">{hint}</p>}
-      <div className="mt-4 flex flex-1 flex-wrap items-start gap-3">{children}</div>
-    </div>
+    <motion.div
+      initial={{ opacity: 0, y: 16 }}
+      animate={{ opacity: 1, y: 0 }}
+      transition={{ delay, duration: 0.4, ease: "easeOut" }}
+      className={`${layout.card} ${layout.cardPad} flex flex-col`}
+    >
+      <div className="flex items-center gap-3 text-[#7ED957]">{icon}</div>
+      <h2 className={`${text.h2} mt-3`}>{title}</h2>
+      <div className="mt-6 flex flex-1 flex-col gap-3">{children}</div>
+    </motion.div>
+  );
+}
+
+function Choice({ active, onClick, children }: { active: boolean; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`sim-glow rounded-2xl border px-6 py-5 text-left text-[22px] font-medium transition-colors ${
+        active
+          ? "border-[#7ED957] bg-[#7ED957]/[0.12] text-white"
+          : "border-white/10 bg-white/[0.02] text-white/75"
+      }`}
+    >
+      {children}
+    </button>
   );
 }

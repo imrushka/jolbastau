@@ -1,12 +1,14 @@
 import type { CartMode, SimAction, SimState } from "./types";
 import { SIM_CONFIG } from "./config";
 
+const comfortTheory = SIM_CONFIG.theoryPackages.find((p) => p.id === "comfort")!;
+
 export const initialCart = {
   mode: "withTheory" as CartMode,
   theory: true,
   med073: true,
   pdd: true,
-  hours: SIM_CONFIG.theoryPackages.find((p) => p.id === "comfort")?.hours ?? 5,
+  hours: comfortTheory.hours,
   transmission: "auto" as const,
   payToday: true,
 };
@@ -14,92 +16,48 @@ export const initialCart = {
 export const initialState: SimState = {
   screen: "intro",
   lang: "ru",
-  answers: {
-    experience: null,
-    transmission: null,
-    urgency: null,
-    have: { certificate: false, med073: false, theoryPassed: false, none: false },
-  },
-  exam: { errorCount: 0, exerciseErrors: [] },
+  answers: { experience: null, transmission: null, urgency: null },
   cart: { ...initialCart },
   cartInitialized: false,
   openVideoId: null,
   resetConfirmOpen: false,
   activeJourneyPanel: 0,
-  openPopoverId: null,
+  hoveredBarId: null,
 };
 
 function autoPopulateCart(state: SimState): SimState {
-  const { answers } = state;
-  const have = answers.have;
-  const practiceOnly = have.certificate || have.theoryPassed;
-  const mode: CartMode = practiceOnly ? "practiceOnly" : "withTheory";
-
-  const comfortTheory = SIM_CONFIG.theoryPackages.find((p) => p.id === "comfort");
-  const comfortPractice = SIM_CONFIG.practicePackages.find((p) => p.id === "comfort");
-
-  const transmission = answers.transmission ?? state.cart.transmission;
-
-  if (mode === "practiceOnly") {
-    return {
-      ...state,
-      cartInitialized: true,
-      cart: {
-        mode,
-        theory: false,
-        med073: false,
-        pdd: false,
-        hours: comfortPractice?.hours ?? 6,
-        transmission,
-        payToday: true,
-      },
-    };
-  }
-
+  const transmission = state.answers.transmission ?? state.cart.transmission;
   return {
     ...state,
     cartInitialized: true,
     cart: {
-      mode,
+      mode: "withTheory",
       theory: true,
-      med073: !have.med073,
-      pdd: !have.theoryPassed,
-      hours: comfortTheory?.hours ?? 5,
+      med073: true,
+      pdd: true,
+      hours: comfortTheory.hours,
       transmission,
       payToday: true,
     },
   };
 }
 
-function toggleHave(
-  have: SimState["answers"]["have"],
-  key: keyof SimState["answers"]["have"],
-): SimState["answers"]["have"] {
-  const turningOn = !have[key];
-  if (key === "none") {
-    return turningOn
-      ? { certificate: false, med073: false, theoryPassed: false, none: true }
-      : { ...have, none: false };
-  }
-  return { ...have, [key]: turningOn, none: turningOn ? false : have.none };
-}
+const JOURNEY_SCREENS = new Set(["journeyShort", "journeyFull"]);
 
 export function reducer(state: SimState, action: SimAction): SimState {
   switch (action.type) {
     case "GO_TO_SCREEN":
-      return { ...state, screen: action.screen };
+      return {
+        ...state,
+        screen: action.screen,
+        activeJourneyPanel: JOURNEY_SCREENS.has(action.screen) ? 0 : state.activeJourneyPanel,
+      };
 
     case "SET_LANG":
       return { ...state, lang: action.lang };
 
     case "ANSWER":
       return { ...state, answers: { ...state.answers, ...action.patch } };
-
-    case "TOGGLE_HAVE":
-      return { ...state, answers: { ...state.answers, have: toggleHave(state.answers.have, action.key) } };
-
-    case "SET_EXAM":
-      return { ...state, exam: action.result };
 
     case "ENTER_CALCULATOR":
       return state.cartInitialized ? state : autoPopulateCart(state);
@@ -145,13 +103,11 @@ export function reducer(state: SimState, action: SimAction): SimState {
     case "CLOSE_VIDEO":
       return { ...state, openVideoId: null };
 
-    case "OPEN_POPOVER":
-      return { ...state, openPopoverId: action.id };
-    case "CLOSE_POPOVER":
-      return { ...state, openPopoverId: null };
-
     case "SET_JOURNEY_PANEL":
       return { ...state, activeJourneyPanel: action.index };
+
+    case "SET_HOVERED_BAR":
+      return { ...state, hoveredBarId: action.id };
 
     case "REQUEST_RESET":
       return { ...state, resetConfirmOpen: true };

@@ -20,10 +20,10 @@ test("theory + 3h -> 59900, matched start", () => {
   assert.equal(r.matchedPackageId, "start");
 });
 
-test("theory + 7h + pdd + med073 -> 119900, matched premium (tie-break over comfort+2h)", () => {
+test("theory + 7h + pdd + med073 -> 118000, custom (buying separately now undercuts Premium since theory dropped to 35000)", () => {
   const r = computePrice(cart({ theory: true, med073: true, pdd: true, hours: 7 }), SIM_CONFIG);
-  assert.equal(r.total, 119900);
-  assert.equal(r.matchedPackageId, "premium");
+  assert.equal(r.total, 118000);
+  assert.equal(r.matchedPackageId, "custom");
 });
 
 test("theory + 4h + med073 -> 79900, custom (start + 1h + med073)", () => {
@@ -32,20 +32,20 @@ test("theory + 4h + med073 -> 79900, custom (start + 1h + med073)", () => {
   assert.equal(r.matchedPackageId, "custom");
 });
 
-test("theory + 6h + pdd + med073 -> 109900, custom (comfort + 1h)", () => {
+test("theory + 6h + pdd + med073 -> 108000, custom (separate theory + pdd + med073 + Comfort practice package)", () => {
   const r = computePrice(cart({ theory: true, med073: true, pdd: true, hours: 6 }), SIM_CONFIG);
-  assert.equal(r.total, 109900);
+  assert.equal(r.total, 108000);
   assert.equal(r.matchedPackageId, "custom");
 });
 
-test("theory + 0h -> 49000, theory bought separately", () => {
+test("theory + 0h -> 35000, theory bought separately", () => {
   const r = computePrice(cart({ theory: true, hours: 0 }), SIM_CONFIG);
-  assert.equal(r.total, 49000);
+  assert.equal(r.total, 35000);
 });
 
-test("theory + 1h -> 59000", () => {
+test("theory + 1h -> 45000", () => {
   const r = computePrice(cart({ theory: true, hours: 1 }), SIM_CONFIG);
-  assert.equal(r.total, 59000);
+  assert.equal(r.total, 45000);
 });
 
 test("practice only, 3h, auto -> 30000 (cheaper than Start package)", () => {
@@ -84,7 +84,7 @@ test("practice only, 12h -> 100000 (2x Comfort)", () => {
   assert.equal(r.total, 100000);
 });
 
-test("theory + 11h + pdd + med073 -> 149900 (theory-Comfort + practice-Comfort)", () => {
+test("theory + 11h + pdd + med073 -> 149900 (theory-Comfort + practice-Comfort still beats going fully separate)", () => {
   const r = computePrice(cart({ theory: true, med073: true, pdd: true, hours: 11 }), SIM_CONFIG);
   assert.equal(r.total, 149900);
 });
@@ -94,10 +94,10 @@ test("med073 + pdd only -> 23000", () => {
   assert.equal(r.total, 23000);
 });
 
-test("10% discount on 119900 -> 107910 exactly, no float drift", () => {
+test("10% discount on 118000 -> 106200 exactly, no float drift", () => {
   const r = computePrice(cart({ theory: true, med073: true, pdd: true, hours: 7 }), SIM_CONFIG);
-  assert.equal(r.total, 119900);
-  assert.equal(r.totalWithDiscount, 107910);
+  assert.equal(r.total, 118000);
+  assert.equal(r.totalWithDiscount, 106200);
 });
 
 test("Kaspi 24mo on 99900 -> 4163/mo, rounded up, pre-discount", () => {

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import { useSimDispatch, useSimState } from "../state/sim-context";
 import { useSimLang } from "../state/use-sim-lang";
 import { SCREEN_ORDER } from "@/lib/sim/screens";
@@ -18,13 +19,12 @@ export function SimShell({ children }: { children: ReactNode }) {
   const [pressing, setPressing] = useState(false);
   const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // Hydration-safe: load the persisted language only after mount, never during render.
   useEffect(() => {
     try {
       const saved = localStorage.getItem("sim_lang");
       if (saved === "ru" || saved === "kk") setLang(saved);
     } catch {
-      // ignore — storage unavailable, default language stands.
+      // storage unavailable — default language stands.
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -45,7 +45,6 @@ export function SimShell({ children }: { children: ReactNode }) {
       else if (e.key === "Escape") {
         if (state.openVideoId) dispatch({ type: "CLOSE_VIDEO" });
         else if (state.resetConfirmOpen) dispatch({ type: "CANCEL_RESET" });
-        else if (state.openPopoverId) dispatch({ type: "CLOSE_POPOVER" });
         else window.close();
       } else if (e.key === "f" || e.key === "F") {
         if (!document.fullscreenElement) document.documentElement.requestFullscreen?.();
@@ -56,7 +55,7 @@ export function SimShell({ children }: { children: ReactNode }) {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [goRelative, dispatch, state.openVideoId, state.resetConfirmOpen, state.openPopoverId]);
+  }, [goRelative, dispatch, state.openVideoId, state.resetConfirmOpen]);
 
   const startPress = () => {
     setPressing(true);
@@ -71,7 +70,15 @@ export function SimShell({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className="fixed inset-0 z-0 flex h-screen w-screen flex-col overflow-hidden bg-[#0B3D1F] text-white">
+    <div className="fixed inset-0 z-0 flex h-screen w-screen flex-col overflow-hidden bg-[#0A0D0C] text-white">
+      <div
+        className="pointer-events-none fixed inset-0 z-0 opacity-60"
+        style={{
+          background:
+            "radial-gradient(60% 50% at 15% 0%, rgba(126,217,87,0.10), transparent), radial-gradient(50% 40% at 100% 100%, rgba(232,184,75,0.06), transparent)",
+        }}
+      />
+
       <LanguageSwitch />
       <ProgressDots />
 
@@ -84,12 +91,25 @@ export function SimShell({ children }: { children: ReactNode }) {
         aria-label="reset"
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/logo.png" alt="" width={36} height={36} className="rounded-md" />
-        <span className="text-[20px] font-bold tracking-wide">{t.common.companyName}</span>
+        <img src="/logo.png" alt="" width={34} height={34} className="rounded-lg" />
+        <span className="text-[17px] font-bold tracking-wide">{t.common.companyName}</span>
         {pressing && <span className="sim-progress-ring" aria-hidden />}
       </button>
 
-      <div className="flex-1 overflow-hidden">{children}</div>
+      <div className="relative z-10 flex-1 overflow-hidden">
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={state.screen}
+            initial={{ opacity: 0, y: 14 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -14 }}
+            transition={{ duration: 0.28, ease: "easeOut" }}
+            className="h-full"
+          >
+            {children}
+          </motion.div>
+        </AnimatePresence>
+      </div>
 
       <VideoModal />
       <ResetConfirm />
