@@ -1,0 +1,49 @@
+/* Global stylesheet scoped by import (only src/app/sim/layout.tsx imports this).
+   Every selector is namespaced with sim- to avoid leaking into the rest of the site,
+   since Next.js does not scope plain (non-module) CSS imported from a nested layout. */
+
+.sim-logo {
+  cursor: pointer;
+  background: none;
+  border: none;
+  padding: 0;
+}
+
+@keyframes sim-ring-fill {
+  from {
+    box-shadow: 0 0 0 0 rgba(126, 217, 87, 0.9);
+  }
+  to {
+    box-shadow: 0 0 0 36px rgba(126, 217, 87, 0);
+  }
+}
+
+.sim-progress-ring {
+  position: absolute;
+  inset: -8px;
+  border-radius: 999px;
+  pointer-events: none;
+  animation: sim-ring-fill 2s linear forwards;
+}
+
+@keyframes sim-dash-pulse {
+  0%,
+  100% {
+    opacity: 0.4;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.sim-dashed-line {
+  background-image: repeating-linear-gradient(to right, rgba(255, 255, 255, 0.5) 0 8px, transparent 8px 16px);
+  animation: sim-dash-pulse 2.5s ease-in-out infinite;
+}
+
+.sim-scroll-none {
+  scrollbar-width: none;
+}
+.sim-scroll-none::-webkit-scrollbar {
+  display: none;
+}
