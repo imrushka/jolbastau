@@ -3,8 +3,7 @@
 import { useSimState } from "./state/sim-context";
 import { SimShell } from "./components/SimShell";
 import { Screen1Intro } from "./screens/Screen1Intro";
-import { Screen2JourneyShort } from "./screens/Screen2JourneyShort";
-import { Screen4JourneyFull } from "./screens/Screen4JourneyFull";
+import { Screen2Journey } from "./screens/Screen2Journey";
 import { Screen5Calculator } from "./screens/Screen5Calculator";
 
 function CurrentScreen() {
@@ -12,10 +11,8 @@ function CurrentScreen() {
   switch (screen) {
     case "intro":
       return <Screen1Intro />;
-    case "journeyShort":
-      return <Screen2JourneyShort />;
-    case "journeyFull":
-      return <Screen4JourneyFull />;
+    case "journey":
+      return <Screen2Journey />;
     case "calculator":
       return <Screen5Calculator />;
   }

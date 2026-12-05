@@ -8,13 +8,13 @@ import type { SimConfig } from "./types";
 export const SIM_CONFIG: SimConfig = {
   currency: "₸",
   discountToday: 0.1,
-  kaspiMonths: 24,
+  installmentMonths: [12, 24],
 
   separate: {
     theory: 35000,
     med073: 10000,
     pdd: 13000,
-    hour: { auto: 10000, manual: 13000 },
+    hour: 10000,
   },
 
   theoryPackages: [
@@ -28,8 +28,6 @@ export const SIM_CONFIG: SimConfig = {
     { id: "comfort", price: 50000, hours: 6, paidHours: 5, giftHours: 1, badge: "best" },
     { id: "premium", price: 90000, hours: 9, paidHours: 7, giftHours: 2 },
   ],
-
-  packagesSameForManual: true,
 
   lowHoursWarning: { ifNoExperienceBelow: 3, recommend: 5 },
 

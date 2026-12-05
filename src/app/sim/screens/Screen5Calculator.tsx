@@ -17,7 +17,7 @@ export function Screen5Calculator() {
   }, [dispatch]);
 
   const result = computePrice(
-    { theory: cart.theory, med073: cart.med073, pdd: cart.pdd, hours: cart.hours, transmission: cart.transmission },
+    { theory: cart.theory, med073: cart.med073, pdd: cart.pdd, hours: cart.hours },
     SIM_CONFIG,
   );
 
@@ -25,11 +25,11 @@ export function Screen5Calculator() {
     <div className="flex h-full flex-col gap-4 px-12 pb-6 pt-24">
       <CalculatorTimeline result={result} />
 
-      <div className="grid flex-1 grid-cols-[1fr_1.3fr] gap-5 overflow-hidden">
-        <div className="overflow-hidden rounded-[24px] border border-white/[0.08] bg-white/[0.035] p-6">
-          <PriceList />
+      <div className="grid flex-1 grid-cols-[0.85fr_1.5fr] gap-5 overflow-hidden">
+        <div className="overflow-hidden rounded-[24px] border border-black/[0.08] bg-white p-6">
+          <PriceList result={result} />
         </div>
-        <div className="overflow-hidden rounded-[24px] border border-white/[0.08] bg-white/[0.035] p-6">
+        <div className="overflow-hidden rounded-[24px] border border-black/[0.08] bg-white p-6">
           <Cart result={result} />
         </div>
       </div>

@@ -10,31 +10,31 @@
 }
 
 .sim-glass {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.015));
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 20px 50px -24px rgba(0, 0, 0, 0.6);
+  background: linear-gradient(160deg, rgba(16, 35, 26, 0.035), rgba(16, 35, 26, 0.015));
+  border: 1px solid rgba(16, 35, 26, 0.08);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.8) inset, 0 16px 40px -28px rgba(16, 35, 26, 0.18);
 }
 
 .sim-glow {
   transition: box-shadow 0.25s ease, border-color 0.25s ease, transform 0.2s ease;
 }
 .sim-glow:hover {
-  border-color: rgba(126, 217, 87, 0.55);
-  box-shadow: 0 0 0 1px rgba(126, 217, 87, 0.35), 0 0 36px -6px rgba(126, 217, 87, 0.6);
+  border-color: rgba(28, 138, 66, 0.55);
+  box-shadow: 0 0 0 1px rgba(28, 138, 66, 0.3), 0 12px 28px -10px rgba(28, 138, 66, 0.3);
   transform: translateY(-2px);
 }
 
 .sim-glow-gold:hover {
-  border-color: rgba(232, 184, 75, 0.55);
-  box-shadow: 0 0 0 1px rgba(232, 184, 75, 0.35), 0 0 36px -6px rgba(232, 184, 75, 0.55);
+  border-color: rgba(169, 112, 15, 0.5);
+  box-shadow: 0 0 0 1px rgba(169, 112, 15, 0.3), 0 12px 28px -10px rgba(169, 112, 15, 0.28);
 }
 
 @keyframes sim-ring-fill {
   from {
-    box-shadow: 0 0 0 0 rgba(126, 217, 87, 0.9);
+    box-shadow: 0 0 0 0 rgba(28, 138, 66, 0.9);
   }
   to {
-    box-shadow: 0 0 0 36px rgba(126, 217, 87, 0);
+    box-shadow: 0 0 0 36px rgba(28, 138, 66, 0);
   }
 }
 .sim-progress-ring {
@@ -62,19 +62,6 @@
   animation: sim-arrow-travel 1.6s ease-in-out infinite;
 }
 
-@keyframes sim-pulse-ring {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 rgba(126, 217, 87, 0.5);
-  }
-  50% {
-    box-shadow: 0 0 0 10px rgba(126, 217, 87, 0);
-  }
-}
-.sim-pulse {
-  animation: sim-pulse-ring 2.2s ease-in-out infinite;
-}
-
 @keyframes sim-rise {
   from {
     opacity: 0;
@@ -98,13 +85,13 @@
 
 .sim-scrollbar {
   scrollbar-width: thin;
-  scrollbar-color: rgba(126, 217, 87, 0.3) transparent;
+  scrollbar-color: rgba(28, 138, 66, 0.3) transparent;
 }
 .sim-scrollbar::-webkit-scrollbar {
   width: 6px;
 }
 .sim-scrollbar::-webkit-scrollbar-thumb {
-  background: rgba(126, 217, 87, 0.35);
+  background: rgba(28, 138, 66, 0.35);
   border-radius: 999px;
 }
 
@@ -118,7 +105,7 @@
   right: -4%;
   top: 50%;
   height: 2px;
-  background: #e2574c;
+  background: #d13438;
   transform: scaleX(0) translateY(-50%);
   transform-origin: left;
   animation: sim-strike-draw 0.45s ease forwards;

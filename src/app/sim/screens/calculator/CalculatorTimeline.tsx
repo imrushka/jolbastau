@@ -45,7 +45,7 @@ export function CalculatorTimeline({ result }: { result: PriceResult }) {
   const { perWeek, everyNWeeks } = lessonsPerWeek(result.actualHours, SIM_CONFIG);
 
   return (
-    <div className="rounded-[24px] border border-white/[0.08] bg-white/[0.035] px-10 pt-6 pb-5">
+    <div className="rounded-[24px] border border-black/[0.08] bg-white px-10 pt-6 pb-5">
       <div className="relative h-20">
         {POINTS.map((p, i) => {
           const Icon = p.icon;
@@ -57,38 +57,63 @@ export function CalculatorTimeline({ result }: { result: PriceResult }) {
             >
               <motion.span
                 layoutId={p.morph ? `journey-point-${p.morph}` : undefined}
-                className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-[#7ED957]/70 bg-[#7ED957]/10 text-[#7ED957]"
+                className="flex h-11 w-11 items-center justify-center rounded-full border-2 border-[#1C8A42]/70 bg-[#4FCB73]/12 text-[#1C8A42]"
               >
                 <Icon size={18} />
               </motion.span>
-              <span className="whitespace-nowrap text-[13px] font-medium text-white/70">{pointLabel[p.id]}</span>
+              <span className="whitespace-nowrap text-[13px] font-medium text-[#10231A]/70">{pointLabel[p.id]}</span>
             </div>
           );
         })}
       </div>
 
-      <div className="relative mt-4 flex flex-col gap-2.5">
+      {/* Axis baseline with a tick under every point, so the bars below read as a timeline/ruler rather than floating pills. */}
+      <div className="relative mt-1 h-3">
+        <div className="absolute left-0 right-0 top-1/2 h-px bg-black/10" />
+        {POINTS.map((p, i) => (
+          <div
+            key={p.id}
+            className="absolute top-0 h-3 w-px -translate-x-1/2 bg-black/20"
+            style={{ left: `${pos(i)}%` }}
+          />
+        ))}
+      </div>
+
+      <div className="relative mt-3 flex flex-col gap-3">
         {BARS.map((bar) => {
           const active = hoveredBarId === bar.id;
           const Icon = bar.icon;
           return (
             <div
               key={bar.id}
-              className="relative h-6"
+              className="relative h-7"
               onMouseEnter={() => dispatch({ type: "SET_HOVERED_BAR", id: bar.id })}
               onMouseLeave={() => dispatch({ type: "SET_HOVERED_BAR", id: null })}
             >
+              {/* The bar itself, thicker than before, with a delimiter cap at each end so start/end read clearly. */}
               <div
-                className={`absolute top-1/2 h-2.5 -translate-y-1/2 rounded-full transition-all duration-200 ${
-                  active ? "bg-[#7ED957] shadow-[0_0_18px_2px_rgba(126,217,87,0.7)]" : "bg-[#7ED957]/25"
+                className={`absolute top-1/2 h-3.5 -translate-y-1/2 rounded-full transition-all duration-200 ${
+                  active ? "bg-[#1C8A42] shadow-[0_0_16px_1px_rgba(28,138,66,0.45)]" : "bg-[#4FCB73]/35"
                 }`}
                 style={{ left: `${pos(bar.from)}%`, width: `${pos(bar.to) - pos(bar.from)}%` }}
               />
               <div
-                className={`absolute top-1/2 flex -translate-y-1/2 items-center gap-1.5 text-[13px] transition-colors ${
-                  active ? "font-semibold text-[#7ED957]" : "text-white/40"
+                className={`absolute top-1/2 h-5 w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full transition-colors duration-200 ${
+                  active ? "bg-[#1C8A42]" : "bg-[#1C8A42]/50"
                 }`}
                 style={{ left: `${pos(bar.from)}%` }}
+              />
+              <div
+                className={`absolute top-1/2 h-5 w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full transition-colors duration-200 ${
+                  active ? "bg-[#1C8A42]" : "bg-[#1C8A42]/50"
+                }`}
+                style={{ left: `${pos(bar.to)}%` }}
+              />
+              <div
+                className={`absolute top-1/2 flex -translate-y-1/2 items-center gap-1.5 text-[13px] transition-colors ${
+                  active ? "font-semibold text-[#1C8A42]" : "text-[#10231A]/45"
+                }`}
+                style={{ left: `calc(${pos(bar.from)}% + 10px)` }}
               >
                 <Icon size={13} />
                 <span className="whitespace-nowrap">{s.bars[bar.id]}</span>
@@ -98,7 +123,7 @@ export function CalculatorTimeline({ result }: { result: PriceResult }) {
         })}
       </div>
 
-      <p className="mt-3 text-center text-[14px] text-white/50">
+      <p className="mt-3 text-center text-[14px] text-[#10231A]/55">
         {cart.hours > 0
           ? perWeek > 0
             ? s.perWeek(perWeek)

@@ -23,7 +23,7 @@ export function PriceTag({ price, discountedPrice, payToday, currency, size = "l
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className={`sim-strike ${small} text-white/40`}
+            className={`sim-strike ${small} text-[#10231A]/40`}
           >
             {price.toLocaleString("ru-RU")} {currency}
           </motion.span>
@@ -34,7 +34,7 @@ export function PriceTag({ price, discountedPrice, payToday, currency, size = "l
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.25 }}
-        className={`${big} font-bold text-[#7ED957]`}
+        className={`${big} font-bold text-[#1C8A42]`}
       >
         {(payToday ? discountedPrice : price).toLocaleString("ru-RU")} {currency}
       </motion.span>

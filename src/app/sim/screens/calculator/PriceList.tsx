@@ -5,12 +5,14 @@ import { useSimLang } from "../../state/use-sim-lang";
 import { SIM_CONFIG } from "@/lib/sim/config";
 import { InfoPopover } from "../../components/ui/InfoPopover";
 import { text } from "../../styles";
+import type { PriceResult } from "@/lib/sim/types";
 
-export function PriceList() {
+export function PriceList({ result }: { result: PriceResult }) {
   const { cart } = useSimState();
   const dispatch = useSimDispatch();
   const { t } = useSimLang();
   const s = t.calculator.price;
+  const tt = t.calculator.totals;
   const currency = SIM_CONFIG.currency;
 
   const addHour = () => dispatch({ type: "UPDATE_CART", patch: { hours: cart.hours + 1 } });
@@ -28,7 +30,7 @@ export function PriceList() {
           currency={currency}
           info={t.journeySteps.certificate.bullets[0]}
           onHover={hover}
-          onClick={() => dispatch({ type: "UPDATE_CART", patch: { theory: true, mode: "withTheory" } })}
+          onClick={() => dispatch({ type: "UPDATE_CART", patch: { theory: true } })}
         />
       </Category>
 
@@ -56,29 +58,26 @@ export function PriceList() {
       <Category label={s.categoryPractice}>
         <Row
           barId="practiceHours"
-          label={s.hourAuto}
-          price={SIM_CONFIG.separate.hour.auto}
+          label={s.hour}
+          price={SIM_CONFIG.separate.hour}
           currency={currency}
           info={t.journeySteps.practiceExam.bullets[0]}
           onHover={hover}
-          onClick={() => {
-            dispatch({ type: "UPDATE_CART", patch: { transmission: "auto" } });
-            addHour();
-          }}
-        />
-        <Row
-          barId="practiceHours"
-          label={s.hourManual}
-          price={SIM_CONFIG.separate.hour.manual}
-          currency={currency}
-          info={t.journeySteps.practiceExam.bullets[0]}
-          onHover={hover}
-          onClick={() => {
-            dispatch({ type: "UPDATE_CART", patch: { transmission: "manual" } });
-            addHour();
-          }}
+          onClick={addHour}
         />
       </Category>
+
+      <div className="mt-auto rounded-xl border border-black/[0.06] bg-[#F6F8F7] p-4">
+        <p className="text-[12px] font-semibold uppercase tracking-[0.1em] text-[#10231A]/35">{tt.installmentsTitle}</p>
+        <div className="mt-2 flex flex-col gap-1.5">
+          {result.installments.map((i) => (
+            <p key={i.months} className="text-[15px] text-[#10231A]/80">
+              {tt.installmentLine.replace("{months}", String(i.months)).replace("{amount}", i.monthly.toLocaleString("ru-RU"))}
+            </p>
+          ))}
+        </div>
+        <p className="mt-2 text-[12px] text-[#10231A]/40">{tt.installmentNote}</p>
+      </div>
     </div>
   );
 }
@@ -86,7 +85,7 @@ export function PriceList() {
 function Category({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div>
-      <p className="text-[12px] font-semibold uppercase tracking-[0.1em] text-white/35">{label}</p>
+      <p className="text-[12px] font-semibold uppercase tracking-[0.1em] text-[#10231A]/35">{label}</p>
       <div className="mt-2 flex flex-col gap-2">{children}</div>
     </div>
   );
@@ -113,12 +112,12 @@ function Row({
     <div
       onMouseEnter={() => onHover(barId)}
       onMouseLeave={() => onHover(null)}
-      className="sim-glow flex items-center justify-between gap-2 rounded-xl border border-white/[0.06] bg-white/[0.02] px-4 py-3"
+      className="sim-glow flex items-center justify-between gap-2 rounded-xl border border-black/[0.06] bg-white px-4 py-3"
     >
-      <button type="button" onClick={onClick} className="flex-1 text-left text-[16px] text-white/85">
+      <button type="button" onClick={onClick} className="flex-1 text-left text-[16px] text-[#10231A]/85">
         {label}
       </button>
-      <span className="text-[16px] font-semibold text-white">
+      <span className="text-[16px] font-semibold text-[#10231A]">
         {price.toLocaleString("ru-RU")} {currency}
       </span>
       <InfoPopover>{info}</InfoPopover>

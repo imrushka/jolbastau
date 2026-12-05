@@ -1,11 +1,11 @@
 import type {
   CartInput,
+  Installment,
   PriceLineItem,
   PriceResult,
   PracticePackageDef,
   SimConfig,
   TheoryPackageDef,
-  Transmission,
 } from "./types";
 
 interface PracticeCombo {
@@ -85,7 +85,7 @@ function isBetterTie(candidate: Candidate, best: Candidate): boolean {
 export function computePrice(cart: CartInput, config: SimConfig): PriceResult {
   const tOptions = theoryOptions(config.theoryPackages, cart.theory);
   const pCombos = practiceCombos(config.practicePackages);
-  const hourPrice = config.separate.hour[cart.transmission];
+  const hourPrice = config.separate.hour;
 
   let best: Candidate | null = null;
 
@@ -158,7 +158,10 @@ export function computePrice(cart: CartInput, config: SimConfig): PriceResult {
 
   const separateSum = computeSeparateSum(cart, config, winner.actualHours);
   const totalWithDiscount = applyDiscount(winner.total, config);
-  const kaspiMonthly = Math.ceil(winner.total / config.kaspiMonths);
+  const installments: Installment[] = config.installmentMonths.map((months) => ({
+    months,
+    monthly: Math.ceil(winner.total / months),
+  }));
   const savings = Math.max(0, separateSum - winner.total);
 
   return {
@@ -166,7 +169,7 @@ export function computePrice(cart: CartInput, config: SimConfig): PriceResult {
     totalWithDiscount,
     separateSum,
     savings,
-    kaspiMonthly,
+    installments,
     actualHours: winner.actualHours,
     coveredHours: winner.coveredHours,
     remainingHours: winner.remainingHours,
@@ -187,7 +190,7 @@ function computeSeparateSum(cart: CartInput, config: SimConfig, actualHours: num
   if (cart.theory) sum += config.separate.theory;
   if (cart.pdd) sum += config.separate.pdd;
   if (cart.med073) sum += config.separate.med073;
-  sum += actualHours * config.separate.hour[cart.transmission];
+  sum += actualHours * config.separate.hour;
   return sum;
 }
 
@@ -218,8 +221,4 @@ export function lessonsPerWeek(hours: number, config: SimConfig): LessonsPerWeek
   const perWeek = hours / weeks;
   if (perWeek >= 1) return { perWeek: Math.round(perWeek), everyNWeeks: null };
   return { perWeek: 0, everyNWeeks: Math.round(weeks / hours) };
-}
-
-export function hourPriceFor(transmission: Transmission, config: SimConfig): number {
-  return config.separate.hour[transmission];
 }

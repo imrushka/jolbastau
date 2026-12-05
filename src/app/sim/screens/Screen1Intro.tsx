@@ -15,10 +15,18 @@ export function Screen1Intro() {
 
   return (
     <div className={`flex h-full flex-col ${layout.page}`}>
+      <motion.p
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        className="text-[15px] font-semibold uppercase tracking-[0.18em] text-[#1C8A42]"
+      >
+        {s.kicker}
+      </motion.p>
       <motion.h1
         initial={{ opacity: 0, y: 8 }}
         animate={{ opacity: 1, y: 0 }}
-        className={text.display}
+        transition={{ delay: 0.05 }}
+        className={`${text.display} mt-2`}
       >
         {s.title}
       </motion.h1>
@@ -76,7 +84,7 @@ function QuestionBlock({
       transition={{ delay, duration: 0.4, ease: "easeOut" }}
       className={`${layout.card} ${layout.cardPad} flex flex-col`}
     >
-      <div className="flex items-center gap-3 text-[#7ED957]">{icon}</div>
+      <div className="flex items-center gap-3 text-[#1C8A42]">{icon}</div>
       <h2 className={`${text.h2} mt-3`}>{title}</h2>
       <div className="mt-6 flex flex-1 flex-col gap-3">{children}</div>
     </motion.div>
@@ -90,8 +98,8 @@ function Choice({ active, onClick, children }: { active: boolean; onClick: () =>
       onClick={onClick}
       className={`sim-glow rounded-2xl border px-6 py-5 text-left text-[22px] font-medium transition-colors ${
         active
-          ? "border-[#7ED957] bg-[#7ED957]/[0.12] text-white"
-          : "border-white/10 bg-white/[0.02] text-white/75"
+          ? "border-[#1C8A42] bg-[#4FCB73]/[0.14] text-[#10231A]"
+          : "border-black/10 bg-black/[0.02] text-[#10231A]/75"
       }`}
     >
       {children}

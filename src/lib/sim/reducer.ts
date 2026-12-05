@@ -1,15 +1,13 @@
-import type { CartMode, SimAction, SimState } from "./types";
+import type { SimAction, SimState } from "./types";
 import { SIM_CONFIG } from "./config";
 
 const comfortTheory = SIM_CONFIG.theoryPackages.find((p) => p.id === "comfort")!;
 
 export const initialCart = {
-  mode: "withTheory" as CartMode,
   theory: true,
   med073: true,
   pdd: true,
   hours: comfortTheory.hours,
-  transmission: "auto" as const,
   payToday: true,
 };
 
@@ -26,23 +24,18 @@ export const initialState: SimState = {
 };
 
 function autoPopulateCart(state: SimState): SimState {
-  const transmission = state.answers.transmission ?? state.cart.transmission;
   return {
     ...state,
     cartInitialized: true,
     cart: {
-      mode: "withTheory",
       theory: true,
       med073: true,
       pdd: true,
       hours: comfortTheory.hours,
-      transmission,
       payToday: true,
     },
   };
 }
-
-const JOURNEY_SCREENS = new Set(["journeyShort", "journeyFull"]);
 
 export function reducer(state: SimState, action: SimAction): SimState {
   switch (action.type) {
@@ -50,7 +43,7 @@ export function reducer(state: SimState, action: SimAction): SimState {
       return {
         ...state,
         screen: action.screen,
-        activeJourneyPanel: JOURNEY_SCREENS.has(action.screen) ? 0 : state.activeJourneyPanel,
+        activeJourneyPanel: action.screen === "journey" ? 0 : state.activeJourneyPanel,
       };
 
     case "SET_LANG":
@@ -66,33 +59,15 @@ export function reducer(state: SimState, action: SimAction): SimState {
       return { ...state, cart: { ...state.cart, ...action.patch } };
 
     case "APPLY_PACKAGE": {
-      const pkg =
-        action.mode === "withTheory"
-          ? SIM_CONFIG.theoryPackages.find((p) => p.id === action.packageId)
-          : SIM_CONFIG.practicePackages.find((p) => p.id === action.packageId);
+      const pkg = SIM_CONFIG.theoryPackages.find((p) => p.id === action.packageId);
       if (!pkg) return state;
-      if (action.mode === "withTheory") {
-        const includes = "includes" in pkg ? pkg.includes : [];
-        return {
-          ...state,
-          cart: {
-            ...state.cart,
-            mode: "withTheory",
-            theory: true,
-            pdd: includes.includes("pdd"),
-            med073: includes.includes("med073"),
-            hours: pkg.hours,
-          },
-        };
-      }
       return {
         ...state,
         cart: {
           ...state.cart,
-          mode: "practiceOnly",
-          theory: false,
-          pdd: false,
-          med073: false,
+          theory: true,
+          pdd: pkg.includes.includes("pdd"),
+          med073: pkg.includes.includes("med073"),
           hours: pkg.hours,
         },
       };

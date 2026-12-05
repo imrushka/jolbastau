@@ -70,12 +70,12 @@ export function SimShell({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className="fixed inset-0 z-0 flex h-screen w-screen flex-col overflow-hidden bg-[#0A0D0C] text-white">
+    <div className="fixed inset-0 z-0 flex h-screen w-screen flex-col overflow-hidden bg-white text-[#10231A]">
       <div
-        className="pointer-events-none fixed inset-0 z-0 opacity-60"
+        className="pointer-events-none fixed inset-0 z-0 opacity-70"
         style={{
           background:
-            "radial-gradient(60% 50% at 15% 0%, rgba(126,217,87,0.10), transparent), radial-gradient(50% 40% at 100% 100%, rgba(232,184,75,0.06), transparent)",
+            "radial-gradient(60% 50% at 15% 0%, rgba(79,203,115,0.07), transparent), radial-gradient(50% 40% at 100% 100%, rgba(240,180,41,0.05), transparent)",
         }}
       />
 
@@ -92,19 +92,25 @@ export function SimShell({ children }: { children: ReactNode }) {
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/logo.png" alt="" width={34} height={34} className="rounded-lg" />
-        <span className="text-[17px] font-bold tracking-wide">{t.common.companyName}</span>
+        <span className="text-[17px] font-bold tracking-wide text-[#10231A]">{t.common.companyName}</span>
         {pressing && <span className="sim-progress-ring" aria-hidden />}
       </button>
 
+      {/* Relative (not absolute) positioning here would let the entering/exiting screens stack
+          and shove each other during the crossfade; pinning both to this box keeps the morph
+          between the journey timeline and the calculator timeline clean. mode="sync" (the
+          AnimatePresence default — left unset) is required too: mode="wait" fully unmounts the
+          old screen before the new one mounts, so there's never a frame where the two
+          layoutId-matched timeline points coexist for framer-motion to animate between. */}
       <div className="relative z-10 flex-1 overflow-hidden">
-        <AnimatePresence mode="wait">
+        <AnimatePresence>
           <motion.div
             key={state.screen}
             initial={{ opacity: 0, y: 14 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -14 }}
             transition={{ duration: 0.28, ease: "easeOut" }}
-            className="h-full"
+            className="absolute inset-0 h-full"
           >
             {children}
           </motion.div>

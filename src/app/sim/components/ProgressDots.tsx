@@ -17,7 +17,7 @@ export function ProgressDots() {
           aria-label={s}
           onClick={() => dispatch({ type: "GO_TO_SCREEN", screen: s })}
           className={`h-3 w-3 rounded-full transition-colors ${
-            i === index ? "bg-[#7ED957]" : i < index ? "bg-white/60" : "bg-white/20"
+            i === index ? "bg-[#4FCB73]" : i < index ? "bg-[#10231A]/45" : "bg-[#10231A]/15"
           }`}
         />
       ))}

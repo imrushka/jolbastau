@@ -1,7 +1,6 @@
 export type Lang = "ru" | "kk";
 export type Transmission = "auto" | "manual";
-export type CartMode = "withTheory" | "practiceOnly";
-export type Screen = "intro" | "journeyShort" | "journeyFull" | "calculator";
+export type Screen = "intro" | "journey" | "calculator";
 export type Experience = "none" | "little" | "confident";
 export type Urgency = "asap" | "noRush";
 
@@ -12,12 +11,10 @@ export interface Screen1Answers {
 }
 
 export interface CartState {
-  mode: CartMode;
   theory: boolean;
   med073: boolean;
   pdd: boolean;
   hours: number;
-  transmission: Transmission;
   payToday: boolean;
 }
 
@@ -39,7 +36,7 @@ export type SimAction =
   | { type: "ANSWER"; patch: Partial<Screen1Answers> }
   | { type: "ENTER_CALCULATOR" }
   | { type: "UPDATE_CART"; patch: Partial<CartState> }
-  | { type: "APPLY_PACKAGE"; mode: CartMode; packageId: string }
+  | { type: "APPLY_PACKAGE"; packageId: string }
   | { type: "OPEN_VIDEO"; id: string }
   | { type: "CLOSE_VIDEO" }
   | { type: "SET_JOURNEY_PANEL"; index: number }
@@ -67,16 +64,15 @@ export interface PracticePackageDef extends PackageDef {
 export interface SimConfig {
   currency: string;
   discountToday: number;
-  kaspiMonths: number;
+  installmentMonths: number[];
   separate: {
     theory: number;
     med073: number;
     pdd: number;
-    hour: Record<Transmission, number>;
+    hour: number;
   };
   theoryPackages: TheoryPackageDef[];
   practicePackages: PracticePackageDef[];
-  packagesSameForManual: boolean;
   lowHoursWarning: { ifNoExperienceBelow: number; recommend: number };
   timeline: {
     fromScratchMonths: number;
@@ -95,7 +91,6 @@ export interface CartInput {
   med073: boolean;
   pdd: boolean;
   hours: number;
-  transmission: Transmission;
 }
 
 export interface PriceLineItem {
@@ -104,12 +99,17 @@ export interface PriceLineItem {
   price: number;
 }
 
+export interface Installment {
+  months: number;
+  monthly: number;
+}
+
 export interface PriceResult {
   total: number;
   totalWithDiscount: number;
   separateSum: number;
   savings: number;
-  kaspiMonthly: number;
+  installments: Installment[];
   actualHours: number;
   coveredHours: number;
   remainingHours: number;

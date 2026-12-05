@@ -22,11 +22,9 @@ const ICONS: Record<JourneyStepId, LucideIcon> = {
 
 interface JourneyTimelineProps {
   steps: JourneyStepId[];
-  emphasize?: JourneyStepId;
-  morphGroup?: boolean;
 }
 
-export function JourneyTimeline({ steps, emphasize, morphGroup }: JourneyTimelineProps) {
+export function JourneyTimeline({ steps }: JourneyTimelineProps) {
   const { activeJourneyPanel } = useSimState();
   const dispatch = useSimDispatch();
   const { t } = useSimLang();
@@ -39,7 +37,6 @@ export function JourneyTimeline({ steps, emphasize, morphGroup }: JourneyTimelin
       <div className="flex items-center justify-between">
         {steps.map((id, i) => {
           const Icon = ICONS[id];
-          const isEmphasized = id === emphasize;
           const isActive = i === activeJourneyPanel;
           return (
             <div key={id} className="flex flex-1 items-center">
@@ -50,21 +47,18 @@ export function JourneyTimeline({ steps, emphasize, morphGroup }: JourneyTimelin
                 className="flex flex-col items-center gap-2 outline-none"
               >
                 <motion.span
-                  layoutId={morphGroup ? `journey-point-${id}` : undefined}
-                  animate={isEmphasized ? { scale: [1, 1.06, 1] } : {}}
-                  transition={isEmphasized ? { duration: 2.2, repeat: Infinity, ease: "easeInOut" } : {}}
+                  layoutId={`journey-point-${id}`}
                   className={`relative flex h-16 w-16 items-center justify-center rounded-full border-2 transition-colors ${
-                    isActive || isEmphasized
-                      ? "border-[#7ED957] bg-[#7ED957]/15 text-[#7ED957]"
-                      : "border-white/15 bg-white/[0.03] text-white/60"
+                    isActive
+                      ? "border-[#1C8A42] bg-[#4FCB73]/15 text-[#1C8A42]"
+                      : "border-black/15 bg-black/[0.03] text-[#10231A]/55"
                   }`}
                 >
-                  {isEmphasized && <span className="sim-pulse absolute inset-0 rounded-full" />}
                   <Icon size={26} />
                 </motion.span>
                 <span
                   className={`max-w-[150px] text-center text-[16px] leading-tight ${
-                    isActive || isEmphasized ? "font-semibold text-[#7ED957]" : "text-white/60"
+                    isActive ? "font-semibold text-[#1C8A42]" : "text-[#10231A]/55"
                   }`}
                 >
                   {t.journeySteps[id].title}
@@ -72,7 +66,7 @@ export function JourneyTimeline({ steps, emphasize, morphGroup }: JourneyTimelin
               </button>
 
               {i < steps.length - 1 && (
-                <div className="mx-1 flex flex-1 items-center justify-center gap-1 text-[#7ED957]/50">
+                <div className="mx-1 flex flex-1 items-center justify-center gap-1 text-[#1C8A42]/45">
                   <ChevronRight size={16} className="sim-arrow" style={{ animationDelay: "0ms" }} />
                   <ChevronRight size={16} className="sim-arrow" style={{ animationDelay: "160ms" }} />
                   <ChevronRight size={16} className="sim-arrow" style={{ animationDelay: "320ms" }} />
@@ -90,14 +84,14 @@ export function JourneyTimeline({ steps, emphasize, morphGroup }: JourneyTimelin
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -6 }}
           transition={{ duration: 0.25 }}
-          className="mt-6 flex flex-1 gap-8 overflow-hidden rounded-[24px] border border-white/[0.08] bg-white/[0.035] p-7"
+          className="mt-6 flex flex-1 gap-8 overflow-hidden rounded-[24px] border border-black/[0.08] bg-[#F6F8F7] p-7"
         >
           <button
             type="button"
             onClick={() => dispatch({ type: "OPEN_VIDEO", id: activeId })}
-            className="sim-glow group flex aspect-video w-[38%] shrink-0 flex-col items-center justify-center gap-3 rounded-2xl border border-white/10 bg-black/40"
+            className="sim-glow group flex aspect-video w-[38%] shrink-0 flex-col items-center justify-center gap-3 rounded-2xl border border-black/10 bg-black/85"
           >
-            <span className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-white/40 text-white/80 group-hover:border-[#7ED957] group-hover:text-[#7ED957]">
+            <span className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-white/50 text-white/85 group-hover:border-[#4FCB73] group-hover:text-[#4FCB73]">
               <Play size={22} fill="currentColor" />
             </span>
           </button>
@@ -106,8 +100,8 @@ export function JourneyTimeline({ steps, emphasize, morphGroup }: JourneyTimelin
             <h3 className={text.h2}>{activeContent.title}</h3>
             <ul className="mt-4 space-y-3">
               {activeContent.bullets.map((b, i) => (
-                <li key={i} className="flex gap-3 text-[17px] leading-snug text-white/80">
-                  <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-[#7ED957]" />
+                <li key={i} className="flex gap-3 text-[17px] leading-snug text-[#10231A]/80">
+                  <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-[#1C8A42]" />
                   <span>{b}</span>
                 </li>
               ))}
@@ -116,7 +110,7 @@ export function JourneyTimeline({ steps, emphasize, morphGroup }: JourneyTimelin
             {activeId === "practiceExam" && (
               <div className="mt-6 space-y-5">
                 <div>
-                  <p className="mb-2 text-[13px] font-semibold uppercase tracking-wide text-white/40">
+                  <p className="mb-2 text-[13px] font-semibold uppercase tracking-wide text-[#10231A]/40">
                     {t.common.routeSchema}
                   </p>
                   <RouteSchemaImage />
@@ -125,9 +119,9 @@ export function JourneyTimeline({ steps, emphasize, morphGroup }: JourneyTimelin
                   {SIM_CONFIG.exam.exerciseIds.map((id) => (
                     <div
                       key={id}
-                      className="flex items-center gap-2 rounded-lg border border-white/[0.06] bg-white/[0.03] px-3 py-2 text-[15px] text-white/80"
+                      className="flex items-center gap-2 rounded-lg border border-black/[0.06] bg-white px-3 py-2 text-[15px] text-[#10231A]/80"
                     >
-                      <span className="h-1.5 w-1.5 rounded-full bg-[#7ED957]" />
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#1C8A42]" />
                       {t.exercises[id as keyof typeof t.exercises]}
                     </div>
                   ))}
@@ -146,9 +140,9 @@ function RouteSchemaImage() {
   const [broken, setBroken] = useState(false);
 
   return (
-    <div className="flex aspect-[16/7] w-full items-center justify-center overflow-hidden rounded-xl border border-white/10 bg-black/30">
+    <div className="flex aspect-[16/7] w-full items-center justify-center overflow-hidden rounded-xl border border-black/10 bg-[#EFF2F0]">
       {broken ? (
-        <p className="text-[15px] text-white/40">{t.common.imageComingSoon}</p>
+        <p className="text-[15px] text-[#10231A]/40">{t.common.imageComingSoon}</p>
       ) : (
         // eslint-disable-next-line @next/next/no-img-element
         <img
