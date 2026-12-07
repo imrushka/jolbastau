@@ -4,7 +4,16 @@ import { redirect } from "next/navigation";
 import { refresh } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { assertBranch, requireRole } from "@/lib/lms/access";
+import { syncOverbookedTasks } from "@/lib/lms/tasks";
 import { formAction, int, ints, req, str, time, UserError } from "./util";
+
+function priority(fd: FormData): number | null {
+  const raw = str(fd, "trialPriority");
+  if (!raw) return null;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1) throw new UserError("Приоритет для пробных — целое число от 1 (или пусто)");
+  return n;
+}
 
 function branchData(fd: FormData) {
   const opensAt = time(fd, "opensAt", "Открытие");
@@ -47,7 +56,7 @@ export const createRoom = formAction(async (fd) => {
   const branchId = req(fd, "branchId", "Филиал");
   assertBranch(viewer, branchId);
   await prisma.room.create({
-    data: { branchId, name: req(fd, "name", "Название"), capacity: int(fd, "capacity", { min: 1, label: "Вместимость" }) },
+    data: { branchId, name: req(fd, "name", "Название"), capacity: int(fd, "capacity", { min: 1, label: "Вместимость" }), trialPriority: priority(fd) },
   });
   refresh();
   return { message: "Аудитория добавлена" };
@@ -58,15 +67,11 @@ export const updateRoom = formAction(async (fd) => {
   const room = await prisma.room.findUniqueOrThrow({ where: { id: req(fd, "id", "id") } });
   assertBranch(viewer, room.branchId);
   const capacity = int(fd, "capacity", { min: 1, label: "Вместимость" });
-  const biggestGroup = await prisma.group.findFirst({
-    where: { roomId: room.id },
-    select: { name: true, _count: { select: { memberships: { where: { leftAt: null } } } } },
-    orderBy: { memberships: { _count: "desc" } },
+  // Capacity cuts are allowed; groups that no longer fit get flagged and a task is opened.
+  await prisma.$transaction(async (tx) => {
+    await tx.room.update({ where: { id: room.id }, data: { name: str(fd, "name") || room.name, capacity, trialPriority: priority(fd) } });
+    await syncOverbookedTasks(tx, { roomId: room.id }, viewer.id);
   });
-  if (biggestGroup && biggestGroup._count.memberships > capacity) {
-    throw new UserError(`В группе «${biggestGroup.name}» уже ${biggestGroup._count.memberships} студентов`);
-  }
-  await prisma.room.update({ where: { id: room.id }, data: { name: str(fd, "name") || room.name, capacity } });
   refresh();
   return { message: "Сохранено" };
 });

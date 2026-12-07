@@ -1,10 +1,11 @@
 import { unstable_rethrow } from "next/navigation";
 import { Prisma } from "@/generated/prisma/client";
 import { AccessError } from "@/lib/lms/access";
+import { UserError } from "@/lib/lms/errors";
+
+export { UserError };
 
 export type FormState = { error?: string; message?: string } | null;
-
-export class UserError extends Error {}
 
 /**
  * Wraps a server action so expected failures come back as `{ error }` for the form,

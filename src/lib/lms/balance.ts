@@ -5,16 +5,16 @@ export interface BalanceInput {
   refunds: { theoryClasses: number; drivingClasses: number }[];
   attendances: {
     status: "EXPECTED" | "PRESENT" | "ABSENT" | "EXCUSED";
-    lesson: { type: "THEORY" | "DRIVING" | "TRIAL"; status: "SCHEDULED" | "CANCELLED"; endsAt: Date };
+    lesson: { type: "THEORY" | "DRIVING" | "TRIAL"; status: "SCHEDULED" | "CANCELLED"; cardSubmittedAt: Date | null };
   }[];
 }
 
 export interface KindBalance {
   purchased: number;
   refunded: number;
-  /** Lessons that already happened (absent counts, excused does not). */
+  /** Lessons whose attendance card is submitted and mark the student present or absent. */
   used: number;
-  /** Future lessons the student is booked into. */
+  /** Booked lessons not yet closed by a card (upcoming, or ended and waiting for the card). */
   scheduled: number;
   /** purchased − refunded − used: what the student still owns. */
   remaining: number;
@@ -26,7 +26,11 @@ export type Balance = Record<ClassKind, KindBalance>;
 
 const KIND: Record<string, ClassKind | undefined> = { THEORY: "theory", DRIVING: "driving" };
 
-export function computeBalance(input: BalanceInput, now = new Date()): Balance {
+/**
+ * A class is deducted only when the teacher's attendance card says the student was
+ * present or absent. Until the card is in, the booking just reserves the class.
+ */
+export function computeBalance(input: BalanceInput): Balance {
   const empty = (): KindBalance => ({ purchased: 0, refunded: 0, used: 0, scheduled: 0, remaining: 0, available: 0 });
   const b: Balance = { theory: empty(), driving: empty() };
 
@@ -41,8 +45,11 @@ export function computeBalance(input: BalanceInput, now = new Date()): Balance {
   for (const a of input.attendances) {
     const kind = KIND[a.lesson.type]; // trial classes are free
     if (!kind || a.lesson.status === "CANCELLED" || a.status === "EXCUSED") continue;
-    if (a.lesson.endsAt <= now) b[kind].used += 1;
-    else b[kind].scheduled += 1;
+    if (a.lesson.cardSubmittedAt) {
+      if (a.status === "PRESENT" || a.status === "ABSENT") b[kind].used += 1;
+    } else {
+      b[kind].scheduled += 1;
+    }
   }
   for (const k of ["theory", "driving"] as const) {
     b[k].remaining = b[k].purchased - b[k].refunded - b[k].used;

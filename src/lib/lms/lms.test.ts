@@ -1,9 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { addDays, localParts, parseLocal, startOfWeek, weekdayOf } from "./time";
-import { generateGroupSlots, overlaps } from "./schedule";
+import { generateGroupSlots, overlaps, teacherWarning } from "./schedule";
 import { computeBalance } from "./balance";
 import { layoutLanes } from "./grid";
+import { freeTrialRooms, rosterCovers, trialHeatmap, withinBranchHours } from "./availability";
+import { isAligned } from "./time";
 
 test("parseLocal treats input as Almaty time (UTC+5)", () => {
   assert.equal(parseLocal("2026-12-07", "10:00").toISOString(), "2026-12-07T05:00:00.000Z");
@@ -42,26 +44,21 @@ test("overlap detection", () => {
   assert.equal(overlaps(a, c), true);
 });
 
-test("balance: used, scheduled, refunds, excused, cancelled, trial", () => {
-  const now = parseLocal("2026-12-10", "12:00");
-  const past = parseLocal("2026-12-09", "12:00");
-  const future = parseLocal("2026-12-11", "12:00");
-  const b = computeBalance(
-    {
-      sales: [{ theoryClasses: 10, drivingClasses: 8 }, { theoryClasses: 0, drivingClasses: 2 }],
-      refunds: [{ theoryClasses: 0, drivingClasses: 3 }],
-      attendances: [
-        { status: "PRESENT", lesson: { type: "THEORY", status: "SCHEDULED", endsAt: past } },
-        { status: "ABSENT", lesson: { type: "THEORY", status: "SCHEDULED", endsAt: past } },
-        { status: "EXCUSED", lesson: { type: "THEORY", status: "SCHEDULED", endsAt: past } },
-        { status: "EXPECTED", lesson: { type: "THEORY", status: "CANCELLED", endsAt: past } },
-        { status: "EXPECTED", lesson: { type: "THEORY", status: "SCHEDULED", endsAt: future } },
-        { status: "EXPECTED", lesson: { type: "DRIVING", status: "SCHEDULED", endsAt: future } },
-        { status: "PRESENT", lesson: { type: "TRIAL", status: "SCHEDULED", endsAt: past } },
-      ],
-    },
-    now,
-  );
+test("balance: only submitted cards deduct; present and absent count, excused/cancelled/trial don't", () => {
+  const card = parseLocal("2026-12-09", "12:00");
+  const b = computeBalance({
+    sales: [{ theoryClasses: 10, drivingClasses: 8 }, { theoryClasses: 0, drivingClasses: 2 }],
+    refunds: [{ theoryClasses: 0, drivingClasses: 3 }],
+    attendances: [
+      { status: "PRESENT", lesson: { type: "THEORY", status: "SCHEDULED", cardSubmittedAt: card } },
+      { status: "ABSENT", lesson: { type: "THEORY", status: "SCHEDULED", cardSubmittedAt: card } },
+      { status: "EXCUSED", lesson: { type: "THEORY", status: "SCHEDULED", cardSubmittedAt: card } },
+      { status: "EXPECTED", lesson: { type: "THEORY", status: "CANCELLED", cardSubmittedAt: null } },
+      { status: "EXPECTED", lesson: { type: "THEORY", status: "SCHEDULED", cardSubmittedAt: null } }, // ended or upcoming, no card yet
+      { status: "EXPECTED", lesson: { type: "DRIVING", status: "SCHEDULED", cardSubmittedAt: null } },
+      { status: "PRESENT", lesson: { type: "TRIAL", status: "SCHEDULED", cardSubmittedAt: card } },
+    ],
+  });
   assert.deepEqual(b.theory, { purchased: 10, refunded: 0, used: 2, scheduled: 1, remaining: 8, available: 7 });
   assert.deepEqual(b.driving, { purchased: 10, refunded: 3, used: 0, scheduled: 1, remaining: 7, available: 6 });
 });
@@ -75,4 +72,70 @@ test("lanes: overlapping blocks share the column, separate clusters reset", () =
   ]);
   const by = Object.fromEntries(placed.map((p) => [p.id, [p.lane, p.lanes]]));
   assert.deepEqual(by, { a: [0, 2], b: [1, 2], c: [0, 2], d: [0, 1] });
+});
+
+const at = (d: string, t: string, min: number) => {
+  const startsAt = parseLocal(d, t);
+  return { startsAt, endsAt: new Date(startsAt.getTime() + min * 60_000) };
+};
+const branch = { opensAt: "09:00", closesAt: "13:00", workDays: [1, 2, 3, 4, 5] };
+
+test("30-minute alignment", () => {
+  assert.equal(isAligned(parseLocal("2026-12-07", "10:30")), true);
+  assert.equal(isAligned(parseLocal("2026-12-07", "10:15")), false);
+});
+
+test("branch hours: weekday, opening hours, no spill past closing", () => {
+  assert.equal(withinBranchHours(branch, at("2026-12-07", "09:00", 60)), true);
+  assert.equal(withinBranchHours(branch, at("2026-12-07", "12:30", 60)), false); // ends 13:30
+  assert.equal(withinBranchHours(branch, at("2026-12-07", "08:30", 30)), false);
+  assert.equal(withinBranchHours(branch, at("2026-12-12", "10:00", 30)), false); // Saturday
+});
+
+test("roster window must cover the whole slot", () => {
+  const roster = [{ teacherId: "t1", weekday: 1, startTime: "10:00", endTime: "11:00" }];
+  assert.equal(rosterCovers(roster, "t1", at("2026-12-07", "10:30", 30)), true);
+  assert.equal(rosterCovers(roster, "t1", at("2026-12-07", "10:45", 30)), false);
+  assert.equal(rosterCovers(roster, "t1", at("2026-12-08", "10:30", 30)), false); // Tuesday
+});
+
+test("trial rooms are offered by priority, busy ones skipped", () => {
+  const rooms = [{ id: "b", trialPriority: 2 }, { id: "a", trialPriority: 1 }, { id: "c", trialPriority: 3 }];
+  const busy = [{ teacherId: null, roomId: "a", ...at("2026-12-07", "10:00", 90) }];
+  assert.deepEqual(freeTrialRooms(rooms, busy, at("2026-12-07", "10:30", 30)), ["b", "c"]);
+});
+
+test("heatmap = min(free roster teachers, free trial rooms); full cells disappear", () => {
+  const roster = [
+    { teacherId: "t1", weekday: 1, startTime: "09:00", endTime: "11:00" },
+    { teacherId: "t2", weekday: 1, startTime: "10:00", endTime: "11:00" },
+  ];
+  const rooms = [{ id: "r1", trialPriority: 1 }, { id: "r2", trialPriority: 2 }];
+  const busy = [
+    { teacherId: "t1", roomId: "r1", ...at("2026-12-07", "10:30", 30) }, // a trial already booked
+  ];
+  const map = trialHeatmap({ days: ["2026-12-07"], branch, roster, rooms, busy, now: parseLocal("2026-12-07", "08:00") });
+  const row = map.get("2026-12-07")!;
+  const count = (t: string) => row.get(Number(t.slice(0, 2)) * 60 + Number(t.slice(3)))?.count ?? 0;
+  assert.equal(count("09:00"), 1); // only t1 on roster
+  assert.equal(count("10:00"), 2); // t1 + t2, two rooms
+  assert.equal(count("10:30"), 1); // t1 busy, r1 busy → t2 in r2
+  assert.equal(count("11:00"), 0); // nobody on roster → no tile
+  // In the past → no tile
+  const later = trialHeatmap({ days: ["2026-12-07"], branch, roster, rooms, busy: [], now: parseLocal("2026-12-07", "10:10") });
+  assert.equal(later.get("2026-12-07")!.has(600), false);
+  assert.equal(later.get("2026-12-07")!.get(630)?.count, 2);
+});
+
+
+
+test("teacher warning: 7 days before start, danger once started, none when assigned", () => {
+  const now = parseLocal("2026-12-08", "12:00");
+  const start = (d: string) => parseLocal(d, "19:00");
+  assert.equal(teacherWarning({ teacherId: null, firstLessonAt: start("2026-12-16") }, now), null); // 8 days
+  assert.equal(teacherWarning({ teacherId: null, firstLessonAt: start("2026-12-15") }, now)?.level, "warn"); // 7 days
+  assert.match(teacherWarning({ teacherId: null, firstLessonAt: start("2026-12-11") }, now)!.text, /через 3 дня/);
+  assert.match(teacherWarning({ teacherId: null, firstLessonAt: start("2026-12-09") }, now)!.text, /завтра/);
+  assert.equal(teacherWarning({ teacherId: null, firstLessonAt: start("2026-12-01") }, now)?.level, "danger");
+  assert.equal(teacherWarning({ teacherId: "t", firstLessonAt: start("2026-12-09") }, now), null);
 });

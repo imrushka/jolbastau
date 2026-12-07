@@ -26,7 +26,14 @@ export default async function NewGroupPage() {
               <input name="name" required className={inputCls} placeholder="Теория · Декабрь · вечер" />
             </Field>
             {viewer.role === "ADMIN" && <SelectField label="Филиал" name="branchId" options={branches} />}
-            <SelectField label="Преподаватель" name="teacherId" options={teachers} />
+            <SelectField
+              label="Преподаватель"
+              name="teacherId"
+              options={teachers}
+              required={false}
+              placeholder="— назначить позже —"
+              hint="Можно назначить позже, но до старта. За 7 дней до начала появится предупреждение."
+            />
             <RoomField rooms={rooms} />
           </div>
 
@@ -37,10 +44,10 @@ export default async function NewGroupPage() {
                 <input type="date" name="firstDate" required defaultValue={addDays(todayLocal(), 1)} className={inputCls} />
               </Field>
               <Field label="Начало">
-                <input type="time" name="startTime" required defaultValue="19:00" step={300} className={inputCls} />
+                <input type="time" name="startTime" required defaultValue="19:00" step={1800} className={inputCls} />
               </Field>
               <Field label="Конец">
-                <input type="time" name="endTime" required defaultValue="20:30" step={300} className={inputCls} />
+                <input type="time" name="endTime" required defaultValue="20:30" step={1800} className={inputCls} />
               </Field>
               <Field label="Всего занятий">
                 <input type="number" name="lessonCount" min={1} max={200} required defaultValue={20} className={inputCls} />
@@ -51,7 +58,7 @@ export default async function NewGroupPage() {
             </div>
             <p className="mt-3 text-xs text-gray-500">
               Первое занятие — в выбранную дату, дальше — по выбранным дням в то же время, пока не наберётся нужное количество.
-              Пересечения с занятиями преподавателя и аудитории проверяются автоматически.
+              Время — с шагом 30 минут, в часы работы филиала. Занятость аудитории и преподавателя проверяется автоматически.
             </p>
           </div>
           {rooms.length === 0 && <p className="text-sm text-amber-700">Сначала добавьте аудиторию в филиале.</p>}

@@ -2,7 +2,8 @@ import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { branchFilter, requireSection, type Viewer } from "@/lib/lms/access";
 import { getBalances } from "@/lib/lms/queries";
-import { monthRange } from "@/lib/lms/payroll";
+import { hours, monthRange, workload } from "@/lib/lms/payroll";
+import { teacherWarning, TEACHER_WARNING_DAYS } from "@/lib/lms/schedule";
 import { addDays, fmtMoney, fmtRange, fmtTime, parseLocal, todayLocal } from "@/lib/lms/time";
 import { Badge, Card, LESSON_TYPE_LABEL, LESSON_TYPE_TONE, LinkButton, PageHeader, Stat } from "./_ui/ui";
 
@@ -51,6 +52,26 @@ export default async function DashboardHome() {
   const balances = await getBalances(theoryBuyers.map((s) => s.id));
   const waiting = theoryBuyers.filter((s) => (balances.get(s.id)?.theory.remaining ?? 0) > 0);
 
+  // Alerts for the people who run the branch.
+  const manages = viewer.role === "ADMIN" || viewer.role === "BRANCH_MANAGER";
+  const [noTeacherGroups, overdueCards, groupsForCapacity, openTasks] = manages
+    ? await Promise.all([
+        prisma.group.findMany({
+          where: { ...scope, teacherId: null, firstLessonAt: { lte: new Date(now.getTime() + TEACHER_WARNING_DAYS * 864e5) }, lessons: { some: { endsAt: { gt: now } } } },
+          include: { lessons: { select: { endsAt: true }, orderBy: { endsAt: "desc" }, take: 1 } },
+          orderBy: { firstLessonAt: "asc" },
+        }),
+        prisma.lesson.findMany({
+          where: { ...scope, status: "SCHEDULED", cardSubmittedAt: null, endsAt: { lte: now } },
+          include: { teacher: true, group: true, attendances: { include: { student: true }, take: 1 } },
+          orderBy: { endsAt: "asc" },
+        }),
+        prisma.group.findMany({ where: scope, include: { room: true, _count: { select: { memberships: { where: { leftAt: null } } } } } }),
+        prisma.task.count({ where: { ...scope, status: { not: "DONE" } } }),
+      ])
+    : [[], [], [], 0];
+  const overbooked = groupsForCapacity.filter((g) => g._count.memberships > g.room.capacity);
+
   return (
     <>
       <PageHeader
@@ -75,6 +96,50 @@ export default async function DashboardHome() {
         />
       </div>
 
+      {manages && (noTeacherGroups.length > 0 || overdueCards.length > 0 || overbooked.length > 0 || openTasks > 0) && (
+        <div className="mb-6 grid gap-4 lg:grid-cols-2">
+          {noTeacherGroups.length > 0 && (
+            <Alert tone="amber" title={`Группы без преподавателя · ${noTeacherGroups.length}`}>
+              {noTeacherGroups.map((g) => {
+                const w = teacherWarning({ teacherId: null, firstLessonAt: g.firstLessonAt, lastLessonAt: g.lessons[0]?.endsAt }, now);
+                return (
+                  <li key={g.id} className="flex justify-between gap-2">
+                    <Link href={`/dashboard/groups/${g.id}`} className="font-medium hover:underline">{g.name}</Link>
+                    <span className={w?.level === "danger" ? "text-red-700" : ""}>{w?.text}</span>
+                  </li>
+                );
+              })}
+            </Alert>
+          )}
+          {overdueCards.length > 0 && (
+            <Alert tone="amber" title={`Не сданы карточки посещаемости · ${overdueCards.length}`}>
+              {overdueCards.slice(0, 8).map((l) => (
+                <li key={l.id} className="flex justify-between gap-2">
+                  <Link href={`/dashboard/lessons/${l.id}`} className="font-medium hover:underline">{fmtRange(l.startsAt, l.endsAt)}</Link>
+                  <span className="truncate">{l.group?.name ?? l.attendances[0]?.student.name} · {l.teacher?.name ?? "без преподавателя"}</span>
+                </li>
+              ))}
+              {overdueCards.length > 8 && <li className="text-xs">и ещё {overdueCards.length - 8}</li>}
+            </Alert>
+          )}
+          {overbooked.length > 0 && (
+            <Alert tone="red" title={`Переполненные группы · ${overbooked.length}`}>
+              {overbooked.map((g) => (
+                <li key={g.id} className="flex justify-between gap-2">
+                  <Link href={`/dashboard/groups/${g.id}`} className="font-medium hover:underline">{g.name}</Link>
+                  <span>{g._count.memberships} при {g.room.capacity} местах</span>
+                </li>
+              ))}
+            </Alert>
+          )}
+          {openTasks > 0 && (
+            <Alert tone="sky" title={`Открытых задач · ${openTasks}`}>
+              <li><Link href="/dashboard/tasks" className="font-medium underline">Открыть доску задач →</Link></li>
+            </Alert>
+          )}
+        </div>
+      )}
+
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_380px]">
         <Card title="Сегодня" actions={<Link href="/dashboard/schedule?view=day" className="text-xs text-gray-500 hover:underline">Расписание →</Link>}>
           {todayLessons.length === 0 ? (
@@ -88,7 +153,7 @@ export default async function DashboardHome() {
                     <span>{l.group?.name ?? l.attendances[0]?.student.name ?? "—"}</span>
                   </Link>
                   <span className="flex items-center gap-2 text-gray-500">
-                    {l.teacher.name}{l.room && ` · ${l.room.name}`}
+                    {l.teacher?.name ?? "без преподавателя"}{l.room && ` · ${l.room.name}`}
                     <Badge tone={LESSON_TYPE_TONE[l.type]}>{LESSON_TYPE_LABEL[l.type]}</Badge>
                   </span>
                 </li>
@@ -106,7 +171,7 @@ export default async function DashboardHome() {
                 {trialsAhead.slice(0, 8).map((t) => (
                   <li key={t.id} className="py-2">
                     <Link href={`/dashboard/lessons/${t.id}`} className="font-medium hover:underline">{t.attendances[0]?.student.name ?? "—"}</Link>
-                    <p className="text-xs text-gray-500">{fmtRange(t.startsAt, t.endsAt)} · {t.teacher.name}</p>
+                    <p className="text-xs text-gray-500">{fmtRange(t.startsAt, t.endsAt)} · {t.teacher?.name}</p>
                   </li>
                 ))}
               </ul>
@@ -155,47 +220,79 @@ export default async function DashboardHome() {
   );
 }
 
-async function PersonalHome({ viewer }: { viewer: Viewer }) {
-  const where =
-    viewer.role === "TEACHER"
-      ? viewer.teacherId ? { teacherId: viewer.teacherId } : null
-      : viewer.studentId ? { attendances: { some: { studentId: viewer.studentId } } } : null;
+function Alert({ tone, title, children }: { tone: "amber" | "red" | "sky"; title: string; children: React.ReactNode }) {
+  const cls = tone === "red" ? "border-red-200 bg-red-50 text-red-900" : tone === "sky" ? "border-sky-200 bg-sky-50 text-sky-900" : "border-amber-200 bg-amber-50 text-amber-900";
+  return (
+    <section className={`rounded-2xl border p-4 ${cls}`}>
+      <h2 className="mb-2 text-sm font-semibold">{title}</h2>
+      <ul className="flex flex-col gap-1 text-sm">{children}</ul>
+    </section>
+  );
+}
 
-  const lessons = where
-    ? await prisma.lesson.findMany({
-        where: { ...where, status: "SCHEDULED", endsAt: { gte: new Date() } },
-        include: { branch: true, room: true, group: true, teacher: true, attendances: { include: { student: true } } },
-        orderBy: { startsAt: "asc" },
-        take: 20,
-      })
-    : [];
+async function PersonalHome({ viewer }: { viewer: Viewer }) {
+  const now = new Date();
+  const isTeacher = viewer.role === "TEACHER";
+  const where = isTeacher
+    ? viewer.teacherId ? { teacherId: viewer.teacherId } : null
+    : viewer.studentId ? { attendances: { some: { studentId: viewer.studentId } } } : null;
+
+  const include = { branch: true, room: true, group: true, teacher: true, attendances: { include: { student: true } } } as const;
+  const month = monthRange();
+  const [upcoming, pending, work] = where
+    ? await Promise.all([
+        prisma.lesson.findMany({ where: { ...where, status: "SCHEDULED", endsAt: { gt: now } }, include, orderBy: { startsAt: "asc" }, take: 20 }),
+        isTeacher
+          ? prisma.lesson.findMany({ where: { ...where, status: "SCHEDULED", endsAt: { lte: now }, cardSubmittedAt: null }, include, orderBy: { startsAt: "asc" } })
+          : Promise.resolve([]),
+        isTeacher && viewer.teacherId ? workload(month.from, month.to, [viewer.teacherId]) : Promise.resolve(new Map()),
+      ])
+    : [[], [], new Map()];
+  const w = viewer.teacherId ? work.get(viewer.teacherId) : undefined;
+
+  const list = (items: typeof upcoming, link: boolean) => (
+    <ul className="divide-y divide-gray-100 text-sm">
+      {items.map((l) => (
+        <li key={l.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
+          {link ? (
+            <Link href={`/dashboard/lessons/${l.id}`} className="font-medium hover:underline">{fmtRange(l.startsAt, l.endsAt)}</Link>
+          ) : (
+            <span className="font-medium">{fmtRange(l.startsAt, l.endsAt)}</span>
+          )}
+          <span className="flex items-center gap-2 text-gray-500">
+            {l.group?.name ?? (isTeacher ? l.attendances[0]?.student.name : l.teacher?.name)} · {l.branch.name}{l.room && ` · ${l.room.name}`}
+            <Badge tone={LESSON_TYPE_TONE[l.type]}>{LESSON_TYPE_LABEL[l.type]}</Badge>
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
 
   return (
     <>
-      <PageHeader title="Дашборд" subtitle={`Здравствуйте, ${viewer.name}`} actions={viewer.role === "TEACHER" && <LinkButton href="/dashboard/schedule">Моё расписание</LinkButton>} />
-      <Card title="Ближайшие занятия">
-        {!where ? (
-          <p className="text-sm text-gray-500">Ваш аккаунт ещё не привязан к профилю. Обратитесь к администратору.</p>
-        ) : lessons.length === 0 ? (
-          <p className="text-sm text-gray-400">Нет запланированных занятий</p>
-        ) : (
-          <ul className="divide-y divide-gray-100 text-sm">
-            {lessons.map((l) => (
-              <li key={l.id} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-                {viewer.role === "TEACHER" ? (
-                  <Link href={`/dashboard/lessons/${l.id}`} className="font-medium hover:underline">{fmtRange(l.startsAt, l.endsAt)}</Link>
-                ) : (
-                  <span className="font-medium">{fmtRange(l.startsAt, l.endsAt)}</span>
-                )}
-                <span className="flex items-center gap-2 text-gray-500">
-                  {l.group?.name ?? (viewer.role === "TEACHER" ? l.attendances[0]?.student.name : l.teacher.name)} · {l.branch.name}{l.room && ` · ${l.room.name}`}
-                  <Badge tone={LESSON_TYPE_TONE[l.type]}>{LESSON_TYPE_LABEL[l.type]}</Badge>
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Card>
+      <PageHeader title="Дашборд" subtitle={`Здравствуйте, ${viewer.name}`} actions={isTeacher && <LinkButton href="/dashboard/schedule">Моё расписание</LinkButton>} />
+      {!where ? (
+        <Card><p className="text-sm text-gray-500">Ваш аккаунт ещё не привязан к профилю. Обратитесь к администратору.</p></Card>
+      ) : (
+        <div className="flex flex-col gap-6">
+          {isTeacher && (
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Stat label={`Проведено · ${month.label}`} value={w?.lessons ?? 0} hint="с сданной карточкой" />
+              <Stat label="Часов" value={hours(w?.minutes ?? 0)} />
+              <Stat label="Начислено" value={fmtMoney(w?.pay ?? 0)} />
+            </div>
+          )}
+          {pending.length > 0 && (
+            <Card title={`Отметьте посещаемость · ${pending.length}`}>
+              <p className="mb-2 text-sm text-amber-800">Занятие оплачивается после того, как вы сдадите карточку.</p>
+              {list(pending, true)}
+            </Card>
+          )}
+          <Card title="Ближайшие занятия">
+            {upcoming.length === 0 ? <p className="text-sm text-gray-400">Нет запланированных занятий</p> : list(upcoming, isTeacher)}
+          </Card>
+        </div>
+      )}
     </>
   );
 }

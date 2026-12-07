@@ -85,11 +85,11 @@ export function DateTimeFields({ date, time, duration, showDuration = true }: { 
         <input type="date" name="date" defaultValue={date} required className={inputCls} />
       </Field>
       <Field label="Начало">
-        <input type="time" name="time" defaultValue={time} required step={300} className={inputCls} />
+        <input type="time" name="time" defaultValue={time} required step={1800} className={inputCls} />
       </Field>
       {showDuration && (
         <Field label="Длительность, мин">
-          <input type="number" name="durationMin" min={15} step={5} defaultValue={duration ?? 60} required className={inputCls} />
+          <input type="number" name="durationMin" min={30} step={30} defaultValue={duration ?? 60} required className={inputCls} />
         </Field>
       )}
     </div>

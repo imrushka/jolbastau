@@ -79,3 +79,14 @@ export const fmtRange = (a: Date, b: Date) => `${fmtDateTime(a)}–${timeFmt.for
 export function fmtMoney(n: number): string {
   return `${n.toLocaleString("ru-RU")} ₸`;
 }
+
+/** Every event in the LMS starts on a :00/:30 boundary and lasts a multiple of this. */
+export const SLOT_MIN = 30;
+
+export function isAligned(d: Date): boolean {
+  return d.getTime() % (SLOT_MIN * 60_000) === 0; // UTC+5 offset is a whole number of slots
+}
+
+export function minutesToTime(m: number): string {
+  return `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
+}

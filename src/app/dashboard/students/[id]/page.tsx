@@ -70,7 +70,7 @@ export default async function StudentPage({ params }: PageProps<"/dashboard/stud
                 <div>
                   <Link href={`/dashboard/groups/${current.group.id}`} className="font-medium hover:underline">{current.group.name}</Link>
                   <p className="text-sm text-gray-500">
-                    {current.group.branch.name} · {current.group.teacher.name} · с {fmtDate(current.joinedAt)}
+                    {current.group.branch.name} · {current.group.teacher?.name ?? "преподаватель не назначен"} · с {fmtDate(current.joinedAt)}
                   </p>
                 </div>
                 {canManageBranch(viewer, current.group.branchId) && (
@@ -226,8 +226,8 @@ export default async function StudentPage({ params }: PageProps<"/dashboard/stud
 function BalanceCard({ title, b }: { title: string; b: KindBalance }) {
   const cells = [
     ["Куплено", b.purchased - b.refunded],
-    ["Прошло", b.used],
-    ["Запланировано", b.scheduled],
+    ["Списано", b.used],
+    ["Забронировано", b.scheduled],
     ["Можно записать", Math.max(0, b.available)],
   ] as const;
   return (
@@ -252,7 +252,7 @@ function BalanceCard({ title, b }: { title: string; b: KindBalance }) {
 type AttendanceRow = {
   id: string;
   status: keyof typeof ATTENDANCE_LABEL;
-  lesson: { id: string; type: keyof typeof LESSON_TYPE_LABEL; status: string; startsAt: Date; endsAt: Date; teacher: { name: string }; group: { name: string } | null; branch: { name: string } };
+  lesson: { id: string; type: keyof typeof LESSON_TYPE_LABEL; status: string; startsAt: Date; endsAt: Date; cardSubmittedAt: Date | null; teacher: { name: string } | null; group: { name: string } | null; branch: { name: string } };
 };
 
 function LessonList({ items, now }: { items: AttendanceRow[]; now: Date }) {
@@ -266,9 +266,15 @@ function LessonList({ items, now }: { items: AttendanceRow[]; now: Date }) {
           <li key={a.id} className={`flex flex-wrap items-center justify-between gap-2 py-2 ${l.endsAt <= now ? "text-gray-500" : ""}`}>
             <Link href={`/dashboard/lessons/${l.id}`} className={`hover:underline ${cancelled ? "line-through" : ""}`}>{fmtRange(l.startsAt, l.endsAt)}</Link>
             <span className="flex items-center gap-2">
-              <span className="text-gray-500">{l.group?.name ?? l.teacher.name} · {l.branch.name}</span>
+              <span className="text-gray-500">{l.group?.name ?? l.teacher?.name} · {l.branch.name}</span>
               <Badge tone={LESSON_TYPE_TONE[l.type]}>{LESSON_TYPE_LABEL[l.type]}</Badge>
-              {cancelled ? <Badge tone="red">отменено</Badge> : a.status !== "EXPECTED" && <Badge>{ATTENDANCE_LABEL[a.status]}</Badge>}
+              {cancelled ? (
+                <Badge tone="red">отменено</Badge>
+              ) : l.cardSubmittedAt ? (
+                <Badge tone={a.status === "PRESENT" ? "green" : "red"}>{ATTENDANCE_LABEL[a.status]}</Badge>
+              ) : l.endsAt <= now ? (
+                <Badge tone="amber">ждёт карточку</Badge>
+              ) : null}
             </span>
           </li>
         );

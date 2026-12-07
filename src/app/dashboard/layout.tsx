@@ -17,6 +17,7 @@ const NAV: { key: Section; href: string; label: string }[] = [
   { key: "students", href: "/dashboard/students", label: "Студенты" },
   { key: "teachers", href: "/dashboard/teachers", label: "Преподаватели" },
   { key: "branches", href: "/dashboard/branches", label: "Филиалы" },
+  { key: "tasks", href: "/dashboard/tasks", label: "Задачи" },
   { key: "staff", href: "/dashboard/staff", label: "Сотрудники" },
 ];
 

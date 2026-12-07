@@ -2,11 +2,11 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { canManageBranch, requireSection } from "@/lib/lms/access";
-import { localParts, fmtRange } from "@/lib/lms/time";
-import { deleteLesson, setAttendance, setLessonStatus, updateLesson } from "../../_actions/lessons";
-import { ActionForm, AutoSubmitSelect, ConfirmButton, SubmitButton } from "../../_ui/form";
+import { fmtDateTime, fmtMoney, fmtRange, fmtTime, localParts } from "@/lib/lms/time";
+import { addStudentToLesson, deleteLesson, setLessonStatus, submitCard, updateLesson } from "../../_actions/lessons";
+import { ActionForm, ConfirmButton, SubmitButton } from "../../_ui/form";
 import { DateTimeFields, RoomField, SelectField } from "../../_ui/pickers";
-import { ATTENDANCE_LABEL, Badge, Card, Field, inputCls, LESSON_TYPE_LABEL, LESSON_TYPE_TONE, PageHeader } from "../../_ui/ui";
+import { Badge, Card, Field, inputCls, LESSON_TYPE_LABEL, LESSON_TYPE_TONE, PageHeader } from "../../_ui/ui";
 
 export default async function LessonPage({ params }: PageProps<"/dashboard/lessons/[id]">) {
   const { id } = await params;
@@ -18,101 +18,199 @@ export default async function LessonPage({ params }: PageProps<"/dashboard/lesso
       room: true,
       teacher: true,
       group: true,
+      cardSubmittedBy: { select: { name: true } },
       attendances: { include: { student: true }, orderBy: { student: { name: "asc" } } },
     },
   });
   if (!lesson) notFound();
   if (viewer.role === "TEACHER" && lesson.teacherId !== viewer.teacherId) redirect("/dashboard/schedule");
 
-  const canEdit = canManageBranch(viewer, lesson.branchId) || (viewer.role === "SALES" && lesson.type === "TRIAL");
-  const canMark = canEdit || (viewer.role === "TEACHER" && lesson.teacherId === viewer.teacherId);
+  const manager = canManageBranch(viewer, lesson.branchId);
+  const canEdit = manager || (viewer.role === "SALES" && lesson.type === "TRIAL");
+  const canMark = manager || (viewer.role === "TEACHER" && lesson.teacherId === viewer.teacherId);
+  const now = new Date();
+  const ended = lesson.endsAt <= now;
   const cancelled = lesson.status === "CANCELLED";
   const minutes = (lesson.endsAt.getTime() - lesson.startsAt.getTime()) / 60_000;
   const start = localParts(lesson.startsAt);
 
-  const [teachers, rooms] = canEdit
-    ? await Promise.all([
-        prisma.teacher.findMany({
+  const [teachers, rooms, students] = await Promise.all([
+    canEdit && !ended
+      ? prisma.teacher.findMany({
           where: { active: true, ...(lesson.type === "THEORY" ? { canTheory: true } : lesson.type === "DRIVING" ? { canDriving: true } : {}) },
           orderBy: { name: "asc" },
-        }),
-        prisma.room.findMany({ where: { branchId: lesson.branchId }, include: { branch: true }, orderBy: { name: "asc" } }),
-      ])
-    : [[], []];
+        })
+      : Promise.resolve([]),
+    canEdit && !ended ? prisma.room.findMany({ where: { branchId: lesson.branchId }, include: { branch: true }, orderBy: { name: "asc" } }) : Promise.resolve([]),
+    manager && lesson.type === "THEORY"
+      ? prisma.student.findMany({ where: { attendances: { none: { lessonId: lesson.id } } }, select: { id: true, name: true }, orderBy: { name: "asc" } })
+      : Promise.resolve([]),
+  ]);
+
+  const title = lesson.group
+    ? `${lesson.group.name}${lesson.number ? ` · занятие №${lesson.number}` : ""}`
+    : `${LESSON_TYPE_LABEL[lesson.type]} · ${lesson.attendances[0]?.student.name ?? ""}`;
 
   return (
     <>
       <PageHeader
-        title={lesson.group ? `${lesson.group.name}${lesson.number ? ` · занятие №${lesson.number}` : ""}` : `${LESSON_TYPE_LABEL[lesson.type]} · ${lesson.attendances[0]?.student.name ?? ""}`}
+        title={title}
         subtitle={
           <span className="flex flex-wrap items-center gap-2">
             <Badge tone={LESSON_TYPE_TONE[lesson.type]}>{LESSON_TYPE_LABEL[lesson.type]}</Badge>
             {cancelled && <Badge tone="red">Отменено</Badge>}
-            <span>{fmtRange(lesson.startsAt, lesson.endsAt)} · {minutes} мин · {lesson.branch.name}{lesson.room && ` · ${lesson.room.name}`} · {lesson.teacher.name}</span>
+            {lesson.cardSubmittedAt && <Badge tone="green">Проведено</Badge>}
+            <span>
+              {fmtRange(lesson.startsAt, lesson.endsAt)} · {minutes} мин · {lesson.branch.name}
+              {lesson.room && ` · ${lesson.room.name}`} · {lesson.teacher?.name ?? "преподаватель не назначен"}
+            </span>
           </span>
         }
         actions={lesson.group && <Link href={`/dashboard/groups/${lesson.group.id}`} className="text-sm text-gray-600 hover:underline">К группе →</Link>}
       />
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
-        <Card title={`Участники · ${lesson.attendances.length}${lesson.room && lesson.type === "THEORY" ? ` из ${lesson.room.capacity}` : ""}`}>
-          {lesson.attendances.length === 0 ? (
-            <p className="text-sm text-gray-400">Никто не записан</p>
-          ) : (
-            <ul className="divide-y divide-gray-100 text-sm">
-              {lesson.attendances.map((a) => (
-                <li key={a.id} className="flex items-center justify-between gap-3 py-2">
-                  <Link href={`/dashboard/students/${a.studentId}`} className="font-medium hover:underline">{a.student.name}</Link>
-                  {canMark && !cancelled ? (
-                    <ActionForm action={setAttendance}>
-                      <input type="hidden" name="id" value={a.id} />
-                      <AutoSubmitSelect name="status" defaultValue={a.status} className="rounded-md border border-gray-200 bg-white px-2 py-1 text-xs">
-                        {Object.entries(ATTENDANCE_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
-                      </AutoSubmitSelect>
-                    </ActionForm>
-                  ) : (
-                    <Badge>{ATTENDANCE_LABEL[a.status]}</Badge>
-                  )}
-                </li>
-              ))}
-            </ul>
+        <div className="flex flex-col gap-6">
+          <Card title="Карточка посещаемости">
+            {cancelled ? (
+              <p className="text-sm text-gray-500">Занятие отменено — карточка не нужна.</p>
+            ) : !ended ? (
+              <>
+                <p className="text-sm text-gray-500">Карточка откроется после окончания занятия, в {fmtTime(lesson.endsAt)}.</p>
+                <Roster names={lesson.attendances.map((a) => a.student.name)} />
+              </>
+            ) : !lesson.teacher ? (
+              <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">На занятие не был назначен преподаватель — карточку сдать нельзя.</p>
+            ) : canMark ? (
+              <ActionForm action={submitCard} resetOnSuccess>
+                <input type="hidden" name="lessonId" value={lesson.id} />
+                {lesson.cardSubmittedAt ? (
+                  <p className="text-sm text-emerald-700">
+                    Сдана {fmtDateTime(lesson.cardSubmittedAt)}{lesson.cardSubmittedBy?.name && ` · ${lesson.cardSubmittedBy.name}`}. Можно исправить отметки.
+                  </p>
+                ) : (
+                  <p className="text-sm text-gray-600">Отметьте каждого студента. После сдачи занятие засчитывается преподавателю, а у студентов списывается занятие.</p>
+                )}
+                {lesson.attendances.length === 0 ? (
+                  <p className="text-sm text-gray-400">В системе никто не записан на это занятие.</p>
+                ) : (
+                  <ul className="divide-y divide-gray-100 rounded-xl border border-gray-200">
+                    {lesson.attendances.map((a) => (
+                      <li key={a.id} className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
+                        <span className="font-medium">{a.student.name}</span>
+                        <span className="flex gap-1.5">
+                          <Mark name={`att_${a.id}`} value="PRESENT" checked={a.status === "PRESENT"} tone="green">Был</Mark>
+                          <Mark name={`att_${a.id}`} value="ABSENT" checked={a.status === "ABSENT"} tone="red">Не был</Mark>
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {lesson.type === "THEORY" && (
+                  <Field label="Был на занятии, но нет в списке" hint="По одному имени на строку — менеджер филиала получит задачу добавить студента">
+                    <textarea name="missing" rows={2} className={inputCls} placeholder="Имя Фамилия, телефон" />
+                  </Field>
+                )}
+                <div>
+                  <SubmitButton>{lesson.cardSubmittedAt ? "Сохранить исправления" : "Сдать карточку"}</SubmitButton>
+                </div>
+              </ActionForm>
+            ) : (
+              <p className="text-sm text-gray-500">{lesson.cardSubmittedAt ? `Сдана ${fmtDateTime(lesson.cardSubmittedAt)}` : "Ожидает отметки преподавателя"}</p>
+            )}
+
+            {lesson.cardSubmittedAt && lesson.paidMinutes != null && lesson.paidRate != null && (viewer.role === "ADMIN" || viewer.role === "TEACHER") && (
+              <p className="mt-4 text-xs text-gray-500">
+                Оплата преподавателю: {lesson.paidMinutes} мин × {fmtMoney(lesson.paidRate)}/ч = {fmtMoney(Math.round((lesson.paidMinutes * lesson.paidRate) / 60))}
+              </p>
+            )}
+          </Card>
+
+          {manager && lesson.type === "THEORY" && (
+            <Card title="Добавить студента на это занятие">
+              <ActionForm action={addStudentToLesson} className="flex flex-wrap items-end gap-2">
+                <input type="hidden" name="lessonId" value={lesson.id} />
+                <label className="flex min-w-60 flex-1 flex-col gap-1 text-sm">
+                  <span className="font-medium text-gray-700">Студент</span>
+                  <select name="studentId" required defaultValue="" className={inputCls}>
+                    <option value="">— выберите —</option>
+                    {students.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                  </select>
+                </label>
+                <SubmitButton variant="secondary">Добавить</SubmitButton>
+              </ActionForm>
+              <p className="mt-2 text-xs text-gray-500">Для прошедшего занятия студент сразу отмечается как присутствовавший.</p>
+            </Card>
           )}
-          <p className="mt-4 text-xs text-gray-500">
-            Прошедшее занятие списывается с баланса студента, если он был или не пришёл. «Уважительная причина» и отмена занятия не списывают.
-          </p>
-          {lesson.notes && <p className="mt-4 rounded-lg bg-gray-50 p-3 text-sm text-gray-700">{lesson.notes}</p>}
-        </Card>
+
+          {lesson.notes && <Card title="Комментарий"><p className="text-sm text-gray-700">{lesson.notes}</p></Card>}
+        </div>
 
         {canEdit && (
           <div className="flex flex-col gap-6">
-            <Card title="Перенести / изменить">
-              <ActionForm action={updateLesson}>
-                <input type="hidden" name="id" value={lesson.id} />
-                <DateTimeFields date={start.date} time={start.time} duration={minutes} showDuration={lesson.type !== "TRIAL"} />
-                <SelectField label="Преподаватель" name="teacherId" options={teachers} value={lesson.teacherId} />
-                <RoomField rooms={rooms} value={lesson.roomId} required={lesson.type === "THEORY"} />
-                <Field label="Комментарий"><input name="notes" defaultValue={lesson.notes ?? ""} className={inputCls} /></Field>
-                <div><SubmitButton>Сохранить</SubmitButton></div>
-              </ActionForm>
-            </Card>
-            <Card title="Статус">
-              <div className="flex flex-wrap gap-2">
-                <ActionForm action={setLessonStatus}>
+            {!ended && (
+              <Card title="Перенести / изменить">
+                <ActionForm action={updateLesson}>
                   <input type="hidden" name="id" value={lesson.id} />
-                  <input type="hidden" name="status" value={cancelled ? "SCHEDULED" : "CANCELLED"} />
-                  <SubmitButton variant="secondary">{cancelled ? "Вернуть занятие" : "Отменить занятие"}</SubmitButton>
+                  <DateTimeFields date={start.date} time={start.time} duration={minutes} showDuration={lesson.type !== "TRIAL"} />
+                  <SelectField
+                    label="Преподаватель"
+                    name="teacherId"
+                    options={teachers}
+                    value={lesson.teacherId}
+                    required={lesson.type !== "THEORY"}
+                    placeholder={lesson.type === "THEORY" ? "— не назначен —" : undefined}
+                  />
+                  <RoomField rooms={rooms} value={lesson.roomId} required={lesson.type === "THEORY"} />
+                  <Field label="Комментарий"><input name="notes" defaultValue={lesson.notes ?? ""} className={inputCls} /></Field>
+                  <p className="text-xs text-gray-500">Проверяются занятость аудитории, преподавателя и студентов, часы работы филиала и шаг 30 минут.</p>
+                  <div><SubmitButton>Сохранить</SubmitButton></div>
                 </ActionForm>
-                {!lesson.groupId && (
-                  <ActionForm action={deleteLesson}>
+              </Card>
+            )}
+            {!lesson.cardSubmittedAt && (
+              <Card title="Статус">
+                <div className="flex flex-wrap gap-2">
+                  <ActionForm action={setLessonStatus}>
                     <input type="hidden" name="id" value={lesson.id} />
-                    <ConfirmButton>Удалить</ConfirmButton>
+                    <input type="hidden" name="status" value={cancelled ? "SCHEDULED" : "CANCELLED"} />
+                    <SubmitButton variant="secondary">{cancelled ? "Вернуть занятие" : "Отменить занятие"}</SubmitButton>
                   </ActionForm>
-                )}
-              </div>
-            </Card>
+                  {!lesson.groupId && (
+                    <ActionForm action={deleteLesson}>
+                      <input type="hidden" name="id" value={lesson.id} />
+                      <ConfirmButton>Удалить</ConfirmButton>
+                    </ActionForm>
+                  )}
+                </div>
+              </Card>
+            )}
           </div>
         )}
       </div>
     </>
+  );
+}
+
+function Roster({ names }: { names: string[] }) {
+  if (names.length === 0) return <p className="mt-3 text-sm text-gray-400">Никто не записан</p>;
+  return (
+    <ul className="mt-3 flex flex-wrap gap-2">
+      {names.map((n, i) => (
+        <li key={i} className="rounded-full bg-gray-100 px-3 py-1 text-sm">{n}</li>
+      ))}
+    </ul>
+  );
+}
+
+function Mark({ name, value, checked, tone, children }: { name: string; value: string; checked: boolean; tone: "green" | "red"; children: React.ReactNode }) {
+  const on = tone === "green" ? "peer-checked:border-emerald-600 peer-checked:bg-emerald-600" : "peer-checked:border-red-600 peer-checked:bg-red-600";
+  return (
+    <label className="cursor-pointer">
+      <input type="radio" name={name} value={value} defaultChecked={checked} required className="peer sr-only" />
+      <span className={`inline-flex rounded-lg border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-600 transition-colors peer-checked:text-white ${on} peer-focus-visible:ring-2 peer-focus-visible:ring-gray-900/20`}>
+        {children}
+      </span>
+    </label>
   );
 }

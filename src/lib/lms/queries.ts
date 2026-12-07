@@ -1,16 +1,19 @@
 import { prisma } from "@/lib/prisma";
+import type { Prisma } from "@/generated/prisma/client";
 import { computeBalance, type Balance } from "./balance";
 import { overlaps, type Slot } from "./schedule";
 import { fmtRange } from "./time";
 
+export type Db = typeof prisma | Prisma.TransactionClient;
+
 const balanceInclude = {
   sales: { select: { theoryClasses: true, drivingClasses: true } },
   refunds: { select: { theoryClasses: true, drivingClasses: true } },
-  attendances: { select: { status: true, lesson: { select: { type: true, status: true, endsAt: true } } } },
+  attendances: { select: { status: true, lesson: { select: { type: true, status: true, cardSubmittedAt: true } } } },
 } as const;
 
-export async function getBalance(studentId: string): Promise<Balance> {
-  const s = await prisma.student.findUniqueOrThrow({ where: { id: studentId }, select: balanceInclude });
+export async function getBalance(studentId: string, db: Db = prisma): Promise<Balance> {
+  const s = await db.student.findUniqueOrThrow({ where: { id: studentId }, select: balanceInclude });
   return computeBalance(s);
 }
 
@@ -22,7 +25,7 @@ export async function getBalances(studentIds: string[]): Promise<Map<string, Bal
 
 export interface ConflictQuery {
   slots: Slot[];
-  teacherId?: string;
+  teacherId?: string | null;
   roomId?: string | null;
   studentIds?: string[];
   /** Lessons being edited — never conflict with themselves. */
@@ -30,7 +33,7 @@ export interface ConflictQuery {
 }
 
 /** Human-readable list of double bookings for a teacher, room or student. */
-export async function findConflicts(q: ConflictQuery): Promise<string[]> {
+export async function findConflicts(q: ConflictQuery, db: Db = prisma): Promise<string[]> {
   if (q.slots.length === 0) return [];
   const from = new Date(Math.min(...q.slots.map((s) => s.startsAt.getTime())));
   const to = new Date(Math.max(...q.slots.map((s) => s.endsAt.getTime())));
@@ -42,7 +45,7 @@ export async function findConflicts(q: ConflictQuery): Promise<string[]> {
   ].filter((x): x is NonNullable<typeof x> => x !== null);
   if (who.length === 0) return [];
 
-  const existing = await prisma.lesson.findMany({
+  const existing = await db.lesson.findMany({
     where: {
       status: "SCHEDULED",
       startsAt: { lt: to },
@@ -66,7 +69,7 @@ export async function findConflicts(q: ConflictQuery): Promise<string[]> {
   for (const l of existing) {
     if (!q.slots.some((s) => overlaps(s, l))) continue;
     const when = fmtRange(l.startsAt, l.endsAt);
-    if (q.teacherId && l.teacherId === q.teacherId) out.push(`Преподаватель ${l.teacher.name} занят: ${when}`);
+    if (q.teacherId && l.teacherId === q.teacherId) out.push(`Преподаватель ${l.teacher?.name} занят: ${when}`);
     else if (q.roomId && l.roomId === q.roomId) out.push(`Аудитория «${l.room?.name}» занята: ${when}`);
     else {
       const st = l.attendances.find((a) => q.studentIds?.includes(a.studentId));

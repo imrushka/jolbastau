@@ -2,13 +2,13 @@ import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireSection } from "@/lib/lms/access";
 import { layoutLanes } from "@/lib/lms/grid";
-import { addDays, localParts, parseLocal, startOfWeek, timeToMinutes, todayLocal, WEEKDAY_SHORT } from "@/lib/lms/time";
+import { addDays, localParts, minutesToTime, parseLocal, SLOT_MIN, startOfWeek, timeToMinutes, todayLocal, WEEKDAY_SHORT } from "@/lib/lms/time";
 import { AutoSubmitSelect } from "../_ui/form";
 import { LinkButton, PageHeader } from "../_ui/ui";
 
-const HOUR_PX = 60;
+const SLOT_PX = 30; // one 30-minute row
 const selectCls = "w-52 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm outline-none focus:border-gray-900";
-const PX_PER_MIN = HOUR_PX / 60;
+const PX_PER_MIN = SLOT_PX / SLOT_MIN;
 
 type View = "week" | "day";
 
@@ -67,11 +67,14 @@ export default async function SchedulePage({ searchParams }: PageProps<"/dashboa
   }
   startMin = Math.floor(startMin / 60) * 60;
   endMin = Math.ceil(endMin / 60) * 60;
-  const hours = Array.from({ length: (endMin - startMin) / 60 }, (_, i) => startMin / 60 + i);
+  const slots = Array.from({ length: (endMin - startMin) / SLOT_MIN }, (_, i) => startMin + i * SLOT_MIN);
+  const now = new Date();
+  const nowMin = localParts(now).minutes;
 
   // Columns: days of the week, or (day view) the branch's rooms plus a column for lessons without a room.
   type Column = { key: string; title: string; sub?: string; muted?: boolean; today?: boolean };
   const today = todayLocal();
+  const showsToday = days.includes(today);
   let columns: Column[];
   let columnOf: (l: (typeof lessons)[number]) => string;
   if (view === "week") {
@@ -133,7 +136,7 @@ export default async function SchedulePage({ searchParams }: PageProps<"/dashboa
       {/* Toolbar */}
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <div className="inline-flex rounded-xl bg-gray-100 p-1">
-          {(["week", "day"] as const).map((v) => (
+          {(isTeacher ? (["week"] as const) : (["week", "day"] as const)).map((v) => (
             <Link key={v} href={qs({ view: v })} className={`rounded-lg px-3 py-1.5 text-sm font-medium ${view === v ? "bg-white shadow-sm" : "text-gray-600"}`}>
               {v === "week" ? "Неделя" : "День по аудиториям"}
             </Link>
@@ -172,70 +175,85 @@ export default async function SchedulePage({ searchParams }: PageProps<"/dashboa
         </p>
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-gray-200 bg-white">
-          <div className="grid" style={{ gridTemplateColumns: `56px repeat(${columns.length}, minmax(150px, 1fr))`, minWidth: 56 + columns.length * 150 }}>
+          <div style={{ minWidth: 56 + columns.length * 150 }}>
             {/* Header row */}
-            <div className="sticky left-0 z-20 border-b border-gray-200 bg-white" />
-            {columns.map((c) => (
-              <div key={c.key} className={`border-b border-l border-gray-200 px-3 py-2 ${c.today ? "bg-gray-900 text-white" : c.muted ? "bg-gray-50 text-gray-400" : ""}`}>
-                {view === "day" || !c.today ? (
-                  <p className="text-sm font-semibold">{c.title}</p>
-                ) : (
-                  <p className="text-sm font-semibold">{c.title} · сегодня</p>
-                )}
-                {c.sub && <p className="text-xs text-gray-500">{c.sub}</p>}
-              </div>
-            ))}
-
-            {/* Time axis */}
-            <div className="sticky left-0 z-10 bg-white">
-              {hours.map((h) => (
-                <div key={h} className="relative border-gray-100 text-right" style={{ height: HOUR_PX }}>
-                  <span className="absolute right-2 top-1 text-[11px] text-gray-400">{String(h).padStart(2, "0")}:00</span>
+            <div className="grid" style={{ gridTemplateColumns: `56px repeat(${columns.length}, minmax(150px, 1fr))` }}>
+              <div className="sticky left-0 z-20 border-b border-gray-200 bg-white" />
+              {columns.map((c) => (
+                <div key={c.key} className={`border-b border-l border-gray-200 px-3 py-2 ${c.today ? "bg-gray-900 text-white" : c.muted ? "bg-gray-50 text-gray-400" : ""}`}>
+                  <p className="text-sm font-semibold">{c.title}{view === "week" && c.today ? " · сегодня" : ""}</p>
+                  {c.sub && <p className="text-xs text-gray-500">{c.sub}</p>}
                 </div>
               ))}
             </div>
 
-            {/* Columns */}
-            {columns.map((c) => {
-              const items = byColumn.get(c.key) ?? [];
-              const placed = new Map(
-                layoutLanes(
-                  items.map((l) => {
-                    const s = localParts(l.startsAt).minutes;
-                    return { id: l.id, start: s, end: s + (l.endsAt.getTime() - l.startsAt.getTime()) / 60_000 };
-                  }),
-                ).map((p) => [p.id, p]),
-              );
-              return (
-                <div key={c.key} className={`relative border-l border-gray-200 ${c.muted ? "bg-gray-50/70" : ""}`} style={{ height: hours.length * HOUR_PX }}>
-                  {hours.map((h, i) => (
-                    <div key={h} className="absolute inset-x-0 border-t border-gray-100" style={{ top: i * HOUR_PX }} />
-                  ))}
-                  {view === "week" && c.today && <NowLine startMin={startMin} endMin={endMin} />}
-                  {items.map((l) => {
-                    const p = placed.get(l.id)!;
-                    const top = (p.start - startMin) * PX_PER_MIN;
-                    const height = Math.max(22, (p.end - p.start) * PX_PER_MIN - 2);
-                    const dim = groupHighlight && l.groupId !== groupHighlight;
-                    return (
-                      <LessonBlock
-                        key={l.id}
-                        lesson={l}
-                        style={{
-                          top,
-                          height,
-                          left: `calc(${(p.lane / p.lanes) * 100}% + 3px)`,
-                          width: `calc(${100 / p.lanes}% - 6px)`,
-                          opacity: dim ? 0.3 : 1,
-                        }}
-                        showRoom={view === "week"}
-                        compact={height < 48}
+            {/* Body: 30-minute rows — full hours strong, half hours faint */}
+            <div className="relative grid" style={{ gridTemplateColumns: `56px repeat(${columns.length}, minmax(150px, 1fr))`, height: slots.length * SLOT_PX }}>
+              <div className="sticky left-0 z-10 bg-white">
+                {slots.map((m) => (
+                  <div key={m} className="relative text-right" style={{ height: SLOT_PX }}>
+                    {m % 60 === 0 ? (
+                      <span className="absolute right-2 top-1 text-[11px] font-medium text-gray-600">{minutesToTime(m)}</span>
+                    ) : (
+                      <span className="absolute right-2 top-1 text-[10px] text-gray-300">{minutesToTime(m)}</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              {columns.map((c) => {
+                const items = byColumn.get(c.key) ?? [];
+                const placed = new Map(
+                  layoutLanes(
+                    items.map((l) => {
+                      const st = localParts(l.startsAt).minutes;
+                      return { id: l.id, start: st, end: st + (l.endsAt.getTime() - l.startsAt.getTime()) / 60_000 };
+                    }),
+                  ).map((p) => [p.id, p]),
+                );
+                return (
+                  <div key={c.key} className={`relative border-l border-gray-200 ${c.today ? "bg-gray-50/40" : c.muted ? "bg-gray-50/80" : ""}`}>
+                    {slots.map((m, i) => (
+                      <div
+                        key={m}
+                        className={`absolute inset-x-0 ${m % 60 === 0 ? "border-t border-gray-200" : "border-t border-dashed border-gray-100"}`}
+                        style={{ top: i * SLOT_PX }}
                       />
-                    );
-                  })}
+                    ))}
+                    {items.map((l) => {
+                      const p = placed.get(l.id)!;
+                      const top = (p.start - startMin) * PX_PER_MIN + 1;
+                      const height = Math.max(26, (p.end - p.start) * PX_PER_MIN - 3);
+                      const dim = groupHighlight && l.groupId !== groupHighlight;
+                      return (
+                        <LessonBlock
+                          key={l.id}
+                          lesson={l}
+                          now={now}
+                          style={{
+                            top,
+                            height,
+                            left: `calc(${(p.lane / p.lanes) * 100}% + 3px)`,
+                            width: `calc(${100 / p.lanes}% - 6px)`,
+                            opacity: dim ? 0.3 : 1,
+                          }}
+                          showRoom={view === "week"}
+                          compact={height < 56}
+                        />
+                      );
+                    })}
+                  </div>
+                );
+              })}
+
+              {/* Current time: one thin red line across the whole grid */}
+              {showsToday && nowMin >= startMin && nowMin <= endMin && (
+                <div className="pointer-events-none absolute right-0 z-30 h-[1.5px] bg-red-500" style={{ left: 50, top: (nowMin - startMin) * PX_PER_MIN }}>
+                  <span className="absolute -left-1 -top-[3px] h-[7px] w-[7px] rounded-full bg-red-500" />
+                  <span className="absolute -top-2 left-2 rounded bg-red-500 px-1 text-[10px] font-medium leading-4 text-white">{minutesToTime(nowMin)}</span>
                 </div>
-              );
-            })}
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -258,10 +276,12 @@ const TONE = {
 
 function LessonBlock({
   lesson: l,
+  now,
   style,
   showRoom,
   compact,
 }: {
+  now: Date;
   lesson: {
     id: string;
     type: keyof typeof TONE;
@@ -269,7 +289,8 @@ function LessonBlock({
     startsAt: Date;
     endsAt: Date;
     number: number | null;
-    teacher: { name: string };
+    teacher: { name: string } | null;
+    cardSubmittedAt: Date | null;
     room: { name: string } | null;
     group: { name: string } | null;
     attendances: { student: { name: string } }[];
@@ -285,36 +306,34 @@ function LessonBlock({
     l.type === "THEORY"
       ? `${l.group?.name ?? "Теория"}${l.number ? ` · №${l.number}` : ""}`
       : `${l.type === "TRIAL" ? "Пробное" : "Вождение"}: ${l.attendances[0]?.student.name ?? "—"}`;
-  const sub = [l.teacher.name, showRoom && l.room?.name, l.type === "THEORY" && `${l.attendances.length} чел.`].filter(Boolean).join(" · ");
+  const sub = [l.teacher?.name ?? "без преподавателя", showRoom && l.room?.name, l.type === "THEORY" && `${l.attendances.length} чел.`].filter(Boolean).join(" · ");
+  const ended = l.endsAt <= now;
+  // Ended lessons: ✓ card submitted, or "отметить" while the attendance card is still open.
+  const cardState = cancelled || !ended ? null : l.cardSubmittedAt ? "✓" : "отметить";
   return (
     <Link
       href={`/dashboard/lessons/${l.id}`}
       title={`${s}–${e} ${title} — ${sub}`}
       style={style}
       className={`absolute overflow-hidden rounded-md border-l-[3px] px-2 py-1 text-[11px] leading-tight shadow-sm transition-colors ${
-        cancelled ? "border-gray-300 bg-gray-100 text-gray-400 line-through" : TONE[l.type]
+        cancelled ? "border-gray-300 bg-gray-100 text-gray-400 line-through" : !l.teacher ? `${TONE[l.type]} ring-1 ring-amber-400` : TONE[l.type]
       }`}
     >
+      {cardState && (
+        <span className={`absolute right-1 top-1 rounded px-1 text-[9px] font-semibold ${cardState === "✓" ? "text-emerald-700" : "bg-amber-400 text-amber-950"}`}>
+          {cardState}
+        </span>
+      )}
       {compact ? (
-        <p className="truncate"><span className="font-semibold">{s}</span> {title}</p>
+        <p className="truncate pr-8"><span className="font-semibold">{s}</span> {title}</p>
       ) : (
         <>
-          <p className="font-semibold">{s}–{e}</p>
+          <p className="pr-10 font-semibold">{s}–{e}</p>
           <p className="truncate font-medium">{title}</p>
           <p className="truncate opacity-70">{sub}</p>
         </>
       )}
     </Link>
-  );
-}
-
-function NowLine({ startMin, endMin }: { startMin: number; endMin: number }) {
-  const m = localParts(new Date()).minutes;
-  if (m < startMin || m > endMin) return null;
-  return (
-    <div className="pointer-events-none absolute inset-x-0 z-10 border-t-2 border-red-500" style={{ top: (m - startMin) * PX_PER_MIN }}>
-      <span className="absolute -left-1 -top-[5px] h-2 w-2 rounded-full bg-red-500" />
-    </div>
   );
 }
 

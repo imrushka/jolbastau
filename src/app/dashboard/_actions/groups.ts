@@ -4,28 +4,30 @@ import { redirect } from "next/navigation";
 import { refresh } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { assertBranch, canManageBranch, requireRole } from "@/lib/lms/access";
+import { assertBookable, scheduleTx } from "@/lib/lms/booking";
 import { generateGroupSlots } from "@/lib/lms/schedule";
-import { conflictMessage, findConflicts, getBalance } from "@/lib/lms/queries";
+import { conflictMessage, findConflicts, getBalance, type Db } from "@/lib/lms/queries";
+import { syncOverbookedTasks } from "@/lib/lms/tasks";
 import { timeToMinutes } from "@/lib/lms/time";
-import { date, formAction, int, ints, req, time, UserError } from "./util";
+import { date, formAction, int, ints, opt, req, time, UserError } from "./util";
 
 async function loadRoomTeacher(fd: FormData, branchId: string) {
   const roomId = req(fd, "roomId", "Аудитория");
-  const teacherId = req(fd, "teacherId", "Преподаватель");
-  const [room, teacher] = await Promise.all([
-    prisma.room.findUniqueOrThrow({ where: { id: roomId } }),
-    prisma.teacher.findUniqueOrThrow({ where: { id: teacherId } }),
-  ]);
+  const teacherId = opt(fd, "teacherId");
+  const room = await prisma.room.findUniqueOrThrow({ where: { id: roomId } });
   if (room.branchId !== branchId) throw new UserError("Аудитория из другого филиала");
-  if (!teacher.canTheory) throw new UserError(`${teacher.name} не ведёт теорию`);
-  return { room, teacher };
+  if (teacherId) {
+    const teacher = await prisma.teacher.findUniqueOrThrow({ where: { id: teacherId } });
+    if (!teacher.canTheory) throw new UserError(`${teacher.name} не ведёт теорию`);
+  }
+  return { room, teacherId };
 }
 
 export const createGroup = formAction(async (fd) => {
   const viewer = await requireRole("ADMIN", "BRANCH_MANAGER");
   const branchId = viewer.role === "BRANCH_MANAGER" ? viewer.branchId! : req(fd, "branchId", "Филиал");
   assertBranch(viewer, branchId);
-  const { room, teacher } = await loadRoomTeacher(fd, branchId);
+  const { room, teacherId } = await loadRoomTeacher(fd, branchId);
 
   const firstDate = date(fd, "firstDate", "Дата первого занятия");
   const startTime = time(fd, "startTime", "Начало");
@@ -42,22 +44,12 @@ export const createGroup = formAction(async (fd) => {
   } catch (e) {
     throw new UserError((e as Error).message);
   }
+  if (slots[0].startsAt < new Date()) throw new UserError("Первое занятие должно быть в будущем");
 
-  const conflicts = await findConflicts({ slots, teacherId: teacher.id, roomId: room.id });
-  if (conflicts.length) throw new UserError(`Пересечения в расписании: ${conflictMessage(conflicts)}`);
-
-  const group = await prisma.$transaction(async (tx) => {
+  const group = await scheduleTx(async (tx) => {
+    await assertBookable({ branchId, slots, teacherId, roomId: room.id }, tx);
     const g = await tx.group.create({
-      data: {
-        name: req(fd, "name", "Название"),
-        branchId,
-        teacherId: teacher.id,
-        roomId: room.id,
-        firstLessonAt: slots[0].startsAt,
-        durationMin,
-        weekdays,
-        lessonCount,
-      },
+      data: { name: req(fd, "name", "Название"), branchId, teacherId, roomId: room.id, firstLessonAt: slots[0].startsAt, durationMin, weekdays, lessonCount },
     });
     await tx.lesson.createMany({
       data: slots.map((s, i) => ({
@@ -66,7 +58,7 @@ export const createGroup = formAction(async (fd) => {
         endsAt: s.endsAt,
         branchId,
         roomId: room.id,
-        teacherId: teacher.id,
+        teacherId,
         groupId: g.id,
         number: i + 1,
       })),
@@ -76,32 +68,32 @@ export const createGroup = formAction(async (fd) => {
   redirect(`/dashboard/groups/${group.id}`);
 });
 
-/** Rename, or hand the remaining lessons to another teacher/room. */
+/** Rename, assign/replace the teacher, or move the remaining lessons to another room. */
 export const updateGroup = formAction(async (fd) => {
   const viewer = await requireRole("ADMIN", "BRANCH_MANAGER");
   const group = await prisma.group.findUniqueOrThrow({ where: { id: req(fd, "id", "id") } });
   assertBranch(viewer, group.branchId);
-  const { room, teacher } = await loadRoomTeacher(fd, group.branchId);
+  const { room, teacherId } = await loadRoomTeacher(fd, group.branchId);
 
-  const active = await prisma.groupMembership.count({ where: { groupId: group.id, leftAt: null } });
-  if (active > room.capacity) throw new UserError(`В группе ${active} студентов, а аудитория вмещает ${room.capacity}`);
-
-  const future = await prisma.lesson.findMany({
-    where: { groupId: group.id, startsAt: { gt: new Date() }, status: "SCHEDULED" },
-    select: { id: true, startsAt: true, endsAt: true },
+  await scheduleTx(async (tx) => {
+    const future = await tx.lesson.findMany({
+      where: { groupId: group.id, startsAt: { gt: new Date() }, status: "SCHEDULED" },
+      select: { id: true, startsAt: true, endsAt: true },
+    });
+    await assertBookable(
+      {
+        branchId: group.branchId,
+        slots: future,
+        teacherId: teacherId !== group.teacherId ? teacherId : null,
+        roomId: room.id !== group.roomId ? room.id : null,
+        excludeLessonIds: future.map((l) => l.id),
+      },
+      tx,
+    );
+    await tx.group.update({ where: { id: group.id }, data: { name: req(fd, "name", "Название"), teacherId, roomId: room.id } });
+    await tx.lesson.updateMany({ where: { id: { in: future.map((l) => l.id) } }, data: { teacherId, roomId: room.id } });
+    await syncOverbookedTasks(tx, { groupId: group.id }, viewer.id);
   });
-  const conflicts = await findConflicts({
-    slots: future,
-    teacherId: teacher.id !== group.teacherId ? teacher.id : undefined,
-    roomId: room.id !== group.roomId ? room.id : undefined,
-    excludeLessonIds: future.map((l) => l.id),
-  });
-  if (conflicts.length) throw new UserError(`Пересечения: ${conflictMessage(conflicts)}`);
-
-  await prisma.$transaction([
-    prisma.group.update({ where: { id: group.id }, data: { name: req(fd, "name", "Название"), teacherId: teacher.id, roomId: room.id } }),
-    prisma.lesson.updateMany({ where: { id: { in: future.map((l) => l.id) } }, data: { teacherId: teacher.id, roomId: room.id } }),
-  ]);
   refresh();
   return { message: "Сохранено. Будущие занятия обновлены." };
 });
@@ -110,19 +102,17 @@ export const deleteGroup = formAction(async (fd) => {
   const viewer = await requireRole("ADMIN", "BRANCH_MANAGER");
   const group = await prisma.group.findUniqueOrThrow({ where: { id: req(fd, "id", "id") } });
   assertBranch(viewer, group.branchId);
-  const past = await prisma.attendance.count({ where: { lesson: { groupId: group.id, endsAt: { lte: new Date() } } } });
-  if (past) throw new UserError("В группе уже прошли занятия со студентами — удалить нельзя, иначе пропадёт история");
+  const conducted = await prisma.lesson.count({ where: { groupId: group.id, cardSubmittedAt: { not: null } } });
+  if (conducted) throw new UserError("У группы есть проведённые занятия — удалить нельзя, иначе пропадёт история и зарплата");
   await prisma.group.delete({ where: { id: group.id } });
   redirect("/dashboard/groups");
 });
 
 /** Ends the student's current membership and drops their future lessons in that group. */
-async function leaveGroup(membershipId: string, groupId: string, studentId: string) {
+async function leaveGroup(db: Db, membershipId: string, groupId: string, studentId: string) {
   const now = new Date();
-  await prisma.$transaction([
-    prisma.groupMembership.update({ where: { id: membershipId }, data: { leftAt: now } }),
-    prisma.attendance.deleteMany({ where: { studentId, lesson: { groupId, startsAt: { gt: now } } } }),
-  ]);
+  await db.groupMembership.update({ where: { id: membershipId }, data: { leftAt: now } });
+  await db.attendance.deleteMany({ where: { studentId, lesson: { groupId, startsAt: { gt: now } } } });
 }
 
 /**
@@ -131,56 +121,54 @@ async function leaveGroup(membershipId: string, groupId: string, studentId: stri
  */
 export const addStudentToGroup = formAction(async (fd) => {
   const viewer = await requireRole("ADMIN", "BRANCH_MANAGER");
-  const group = await prisma.group.findUniqueOrThrow({
-    where: { id: req(fd, "groupId", "Группа") },
-    include: { room: true, _count: { select: { memberships: { where: { leftAt: null } } } } },
-  });
-  assertBranch(viewer, group.branchId);
+  const groupId = req(fd, "groupId", "Группа");
   const studentId = req(fd, "studentId", "Студент");
-  const student = await prisma.student.findUniqueOrThrow({ where: { id: studentId } });
 
-  const current = await prisma.groupMembership.findFirst({ where: { studentId, leftAt: null }, include: { group: true } });
-  if (current?.groupId === group.id) throw new UserError("Студент уже в этой группе");
-  if (group._count.memberships >= group.room.capacity) {
-    throw new UserError(`Группа заполнена: аудитория «${group.room.name}» вмещает ${group.room.capacity}`);
-  }
+  const result = await scheduleTx(async (tx) => {
+    const group = await tx.group.findUniqueOrThrow({
+      where: { id: groupId },
+      include: { room: true, _count: { select: { memberships: { where: { leftAt: null } } } } },
+    });
+    assertBranch(viewer, group.branchId);
+    const student = await tx.student.findUniqueOrThrow({ where: { id: studentId } });
 
-  const balance = await getBalance(studentId);
-  // Moving frees up the old group's future lessons, so count them back in.
-  const freed = current
-    ? await prisma.attendance.count({ where: { studentId, status: { not: "EXCUSED" }, lesson: { groupId: current.groupId, startsAt: { gt: new Date() }, status: "SCHEDULED" } } })
-    : 0;
-  const available = balance.theory.available + freed;
-  if (available < 1) throw new UserError(`У ${student.name} нет оплаченных занятий теории. Сначала оформите продажу.`);
-
-  const future = await prisma.lesson.findMany({
-    where: { groupId: group.id, startsAt: { gt: new Date() }, status: "SCHEDULED" },
-    select: { id: true, startsAt: true, endsAt: true },
-    orderBy: { startsAt: "asc" },
-  });
-  const clashes = await findConflicts({
-    slots: future,
-    studentIds: [studentId],
-    excludeLessonIds: current ? (await prisma.lesson.findMany({ where: { groupId: current.groupId }, select: { id: true } })).map((l) => l.id) : [],
-  });
-  if (clashes.length) throw new UserError(`Пересечения: ${conflictMessage(clashes)}`);
-
-  if (current) {
-    if (!canManageBranch(viewer, current.group.branchId)) {
+    const current = await tx.groupMembership.findFirst({ where: { studentId, leftAt: null }, include: { group: true } });
+    if (current?.groupId === group.id) throw new UserError("Студент уже в этой группе");
+    if (group._count.memberships >= group.room.capacity) {
+      throw new UserError(`Группа заполнена: аудитория «${group.room.name}» вмещает ${group.room.capacity}`);
+    }
+    if (current && !canManageBranch(viewer, current.group.branchId)) {
       throw new UserError(`Студент сейчас в группе «${current.group.name}» другого филиала — его должен убрать менеджер того филиала`);
     }
-    await leaveGroup(current.id, current.groupId, studentId);
-  }
 
-  await prisma.$transaction([
-    prisma.groupMembership.create({ data: { groupId: group.id, studentId } }),
-    prisma.attendance.createMany({ data: future.map((l) => ({ lessonId: l.id, studentId })), skipDuplicates: true }),
-  ]);
+    const now = new Date();
+    const balance = await getBalance(studentId, tx);
+    // Moving frees up the old group's future lessons, so count them back in.
+    const freed = current
+      ? await tx.attendance.count({ where: { studentId, status: { not: "EXCUSED" }, lesson: { groupId: current.groupId, startsAt: { gt: now }, status: "SCHEDULED" } } })
+      : 0;
+    const available = balance.theory.available + freed;
+    if (available < 1) throw new UserError(`У ${student.name} нет оплаченных занятий теории. Сначала оформите продажу.`);
+
+    const future = await tx.lesson.findMany({
+      where: { groupId: group.id, startsAt: { gt: now }, status: "SCHEDULED" },
+      select: { id: true, startsAt: true, endsAt: true },
+      orderBy: { startsAt: "asc" },
+    });
+    const oldLessons = current ? (await tx.lesson.findMany({ where: { groupId: current.groupId }, select: { id: true } })).map((l) => l.id) : [];
+    const clashes = await findConflicts({ slots: future, studentIds: [studentId], excludeLessonIds: oldLessons }, tx);
+    if (clashes.length) throw new UserError(`Пересечения: ${conflictMessage(clashes)}`);
+
+    if (current) await leaveGroup(tx, current.id, current.groupId, studentId);
+    await tx.groupMembership.create({ data: { groupId: group.id, studentId } });
+    await tx.attendance.createMany({ data: future.map((l) => ({ lessonId: l.id, studentId })), skipDuplicates: true });
+
+    const moved = current ? ` Переведён(а) из «${current.group.name}».` : "";
+    const short = future.length > available ? ` Внимание: оплачено ${available}, а в группе осталось ${future.length} занятий.` : "";
+    return `В группу «${group.name}» записан(а): ${student.name}.${moved}${short}`;
+  });
   refresh();
-
-  const moved = current ? ` Переведён(а) из «${current.group.name}».` : "";
-  const short = future.length > available ? ` Внимание: оплачено ${available}, а в группе осталось ${future.length} занятий.` : "";
-  return { message: `В группу «${group.name}» записан(а): ${student.name}.${moved}${short}` };
+  return { message: result };
 });
 
 export const removeStudentFromGroup = formAction(async (fd) => {
@@ -188,7 +176,7 @@ export const removeStudentFromGroup = formAction(async (fd) => {
   const m = await prisma.groupMembership.findUniqueOrThrow({ where: { id: req(fd, "membershipId", "id") }, include: { group: true } });
   assertBranch(viewer, m.group.branchId);
   if (m.leftAt) return null;
-  await leaveGroup(m.id, m.groupId, m.studentId);
+  await prisma.$transaction((tx) => leaveGroup(tx, m.id, m.groupId, m.studentId));
   refresh();
   return null;
 });

@@ -52,6 +52,7 @@ export const SECTION_ROLES = {
   students: ["ADMIN", "BRANCH_MANAGER", "SALES"],
   teachers: ["ADMIN", "BRANCH_MANAGER"],
   branches: ["ADMIN", "BRANCH_MANAGER"],
+  tasks: ["ADMIN", "BRANCH_MANAGER"],
   staff: ["ADMIN"],
 } as const satisfies Record<string, readonly Role[]>;
 

@@ -37,6 +37,8 @@ model User {
   student Student?
   sales   Sale[]   @relation("SaleManager")
   refunds Refund[] @relation("RefundAuthor")
+  cards   Lesson[] @relation("CardSubmitter")
+  tasks   Task[]   @relation("TaskAuthor")
 }
 
 model Account {
@@ -88,8 +90,10 @@ model Branch {
   rooms    Room[]
   groups   Group[]
   lessons  Lesson[]
-  sales    Sale[]
-  managers User[]   @relation("BranchManagers")
+  sales        Sale[]
+  managers     User[]                @relation("BranchManagers")
+  availability TeacherAvailability[]
+  tasks        Task[]
 
   createdAt DateTime @default(now())
 }
@@ -101,6 +105,8 @@ model Room {
   name     String
   /// Number of students the room holds (the teacher is not counted).
   capacity Int
+  /// Position in the branch's trial-room priority list (1 = tried first); null = not used for trials.
+  trialPriority Int?
 
   groups  Group[]
   lessons Lesson[]
@@ -122,10 +128,27 @@ model Teacher {
   userId String? @unique
   user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
 
-  groups  Group[]
-  lessons Lesson[]
+  groups       Group[]
+  lessons      Lesson[]
+  availability TeacherAvailability[]
 
   createdAt DateTime @default(now())
+}
+
+/// Weekly roster: when a teacher can take classes (trials) at a branch.
+model TeacherAvailability {
+  id        String  @id @default(cuid())
+  teacherId String
+  teacher   Teacher @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  branchId  String
+  branch    Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  /// ISO weekday, 1 = Monday … 7 = Sunday.
+  weekday   Int
+  /// "HH:mm" Almaty, on the 30-minute grid.
+  startTime String
+  endTime   String
+
+  @@index([branchId, weekday])
 }
 
 /// A student belongs to the company, not to a branch. They can sit in one group at a
@@ -155,8 +178,9 @@ model Group {
   name      String
   branchId  String
   branch    Branch  @relation(fields: [branchId], references: [id], onDelete: Restrict)
-  teacherId String
-  teacher   Teacher @relation(fields: [teacherId], references: [id], onDelete: Restrict)
+  /// Can be assigned later, but should be before the start (warning 7 days prior).
+  teacherId String?
+  teacher   Teacher? @relation(fields: [teacherId], references: [id], onDelete: Restrict)
   roomId    String
   room      Room    @relation(fields: [roomId], references: [id], onDelete: Restrict)
 
@@ -169,6 +193,7 @@ model Group {
 
   memberships GroupMembership[]
   lessons     Lesson[]
+  tasks       Task[]
 
   createdAt DateTime @default(now())
 }
@@ -209,8 +234,8 @@ model Lesson {
   branch    Branch  @relation(fields: [branchId], references: [id], onDelete: Restrict)
   roomId    String?
   room      Room?   @relation(fields: [roomId], references: [id], onDelete: SetNull)
-  teacherId String
-  teacher   Teacher @relation(fields: [teacherId], references: [id], onDelete: Restrict)
+  teacherId String?
+  teacher   Teacher? @relation(fields: [teacherId], references: [id], onDelete: Restrict)
 
   /// Set for THEORY lessons that are part of a group curriculum.
   groupId String?
@@ -220,7 +245,17 @@ model Lesson {
 
   notes String?
 
+  /// Attendance card: opens when the lesson ends; submitting it makes the lesson
+  /// "conducted" — the teacher is paid and students' classes are deducted.
+  cardSubmittedAt   DateTime?
+  cardSubmittedById String?
+  cardSubmittedBy   User?     @relation("CardSubmitter", fields: [cardSubmittedById], references: [id], onDelete: SetNull)
+  /// Pay snapshot taken at submission, so later rate changes don't rewrite history.
+  paidMinutes       Int?
+  paidRate          Int?
+
   attendances Attendance[]
+  tasks       Task[]
 
   createdAt DateTime @default(now())
 
@@ -284,4 +319,39 @@ model Refund {
   reason         String?
 
   createdAt DateTime @default(now())
+}
+
+// ─── Branch manager tasks ───────────────────────────────────────────────────
+
+enum TaskStatus {
+  NEW
+  IN_PROGRESS
+  DONE
+}
+
+enum TaskKind {
+  MISSING_STUDENT // teacher saw a student in class who isn't on the card
+  OVERBOOKED // room capacity cut below a group's size
+  OTHER
+}
+
+model Task {
+  id          String     @id @default(cuid())
+  kind        TaskKind   @default(OTHER)
+  status      TaskStatus @default(NEW)
+  title       String
+  body        String?
+  branchId    String?
+  branch      Branch?    @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  lessonId    String?
+  lesson      Lesson?    @relation(fields: [lessonId], references: [id], onDelete: SetNull)
+  groupId     String?
+  group       Group?     @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  authorId    String?
+  author      User?      @relation("TaskAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  completedAt DateTime?
+
+  @@index([branchId, status])
 }

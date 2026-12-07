@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Building2, CalendarDays, GraduationCap, LayoutDashboard, ShoppingBag, UserCog, Users, UsersRound } from "lucide-react";
+import { Building2, CalendarDays, GraduationCap, LayoutDashboard, ShoppingBag, SquareKanban, UserCog, Users, UsersRound } from "lucide-react";
 
 const ICONS = {
   dashboard: LayoutDashboard,
@@ -12,6 +12,7 @@ const ICONS = {
   students: Users,
   teachers: GraduationCap,
   branches: Building2,
+  tasks: SquareKanban,
   staff: UserCog,
 };
 
