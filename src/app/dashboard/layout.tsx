@@ -1,29 +1,65 @@
-import { auth, signOut } from "@/auth";
+import { Inter } from "next/font/google";
 import { redirect } from "next/navigation";
+import { signOut } from "@/auth";
+import { canSee, getViewer, ROLE_LABEL, type Section } from "@/lib/lms/access";
+import { prisma } from "@/lib/prisma";
+import { Nav, type NavItem } from "./_ui/nav";
+
+const inter = Inter({ subsets: ["latin", "cyrillic"], display: "swap" });
+
+export const metadata = { title: "Панель", robots: { index: false, follow: false } };
+
+const NAV: { key: Section; href: string; label: string }[] = [
+  { key: "dashboard", href: "/dashboard", label: "Дашборд" },
+  { key: "sales", href: "/dashboard/sales", label: "Продажи" },
+  { key: "schedule", href: "/dashboard/schedule", label: "Расписание" },
+  { key: "groups", href: "/dashboard/groups", label: "Группы" },
+  { key: "students", href: "/dashboard/students", label: "Студенты" },
+  { key: "teachers", href: "/dashboard/teachers", label: "Преподаватели" },
+  { key: "branches", href: "/dashboard/branches", label: "Филиалы" },
+  { key: "staff", href: "/dashboard/staff", label: "Сотрудники" },
+];
 
 export default async function DashboardLayout({ children }: { children: React.ReactNode }) {
-  const session = await auth();
-  if (!session?.user) redirect("/login");
+  const viewer = await getViewer();
+  if (!viewer) redirect("/login");
+
+  const branch = viewer.branchId ? await prisma.branch.findUnique({ where: { id: viewer.branchId }, select: { name: true } }) : null;
+  const items: NavItem[] = NAV.filter((n) => canSee(viewer, n.key));
 
   return (
-    <div className="min-h-screen bg-gray-50">
-      <header className="flex items-center justify-between border-b border-gray-200 bg-white px-6 py-3">
-        <div>
-          <p className="text-sm font-medium">{session.user.name ?? session.user.email}</p>
-          <p className="text-xs text-gray-500">{session.user.role}</p>
+    <div className={`${inter.className} flex min-h-screen bg-gray-50 text-gray-900`}>
+      <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-gray-200 bg-white px-3 py-5 md:flex">
+        <p className="px-3 text-lg font-bold tracking-tight">Jol Bastau</p>
+        <p className="mb-6 px-3 text-xs text-gray-500">Автошкола · LMS</p>
+        <Nav items={items} />
+        <div className="mt-auto border-t border-gray-100 px-3 pt-4">
+          <p className="truncate text-sm font-medium">{viewer.name}</p>
+          <p className="text-xs text-gray-500">{ROLE_LABEL[viewer.role]}</p>
+          {branch && <p className="text-xs text-gray-500">{branch.name}</p>}
+          <form
+            action={async () => {
+              "use server";
+              await signOut({ redirectTo: "/login" });
+            }}
+          >
+            <button type="submit" className="mt-3 text-xs text-gray-500 hover:text-gray-900">
+              Выйти
+            </button>
+          </form>
         </div>
-        <form
-          action={async () => {
-            "use server";
-            await signOut({ redirectTo: "/login" });
-          }}
-        >
-          <button type="submit" className="text-sm text-gray-600 hover:text-gray-900">
-            Sign out
-          </button>
-        </form>
-      </header>
-      <main className="p-6">{children}</main>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Compact top nav for narrow screens */}
+        <div className="border-b border-gray-200 bg-white px-4 py-3 md:hidden">
+          <p className="mb-2 font-bold">Jol Bastau</p>
+          <div className="-mx-1 overflow-x-auto">
+            <Nav items={items} horizontal />
+          </div>
+        </div>
+        <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 md:px-8 md:py-8">{children}</main>
+      </div>
     </div>
   );
 }

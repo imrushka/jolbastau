@@ -7,11 +7,14 @@ datasource db {
   provider = "postgresql"
 }
 
+// ─── Auth / staff accounts ──────────────────────────────────────────────────
+
 enum Role {
   STUDENT
   TEACHER
-  ADMIN
-  SALES
+  ADMIN // master admin — sees and manages everything
+  SALES // sales manager — makes sales, books trial classes
+  BRANCH_MANAGER // manages one branch: groups, rooms, lessons, enrolment
 }
 
 model User {
@@ -25,6 +28,15 @@ model User {
   accounts      Account[]
   sessions      Session[]
   createdAt     DateTime  @default(now())
+
+  /// Only for BRANCH_MANAGER: the single branch they run.
+  branchId String?
+  branch   Branch?  @relation("BranchManagers", fields: [branchId], references: [id], onDelete: SetNull)
+
+  teacher Teacher?
+  student Student?
+  sales   Sale[]   @relation("SaleManager")
+  refunds Refund[] @relation("RefundAuthor")
 }
 
 model Account {
@@ -59,4 +71,217 @@ model VerificationToken {
   expires    DateTime
 
   @@unique([identifier, token])
+}
+
+// ─── Branches & rooms ───────────────────────────────────────────────────────
+
+model Branch {
+  id       String @id @default(cuid())
+  name     String
+  address  String
+  /// "HH:mm" in Asia/Almaty, used for the schedule grid range.
+  opensAt  String @default("09:00")
+  closesAt String @default("21:00")
+  /// ISO weekdays the branch works: 1 = Monday … 7 = Sunday.
+  workDays Int[]  @default([1, 2, 3, 4, 5, 6])
+
+  rooms    Room[]
+  groups   Group[]
+  lessons  Lesson[]
+  sales    Sale[]
+  managers User[]   @relation("BranchManagers")
+
+  createdAt DateTime @default(now())
+}
+
+model Room {
+  id       String @id @default(cuid())
+  branchId String
+  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  name     String
+  /// Number of students the room holds (the teacher is not counted).
+  capacity Int
+
+  groups  Group[]
+  lessons Lesson[]
+}
+
+// ─── People ─────────────────────────────────────────────────────────────────
+
+model Teacher {
+  id         String  @id @default(cuid())
+  name       String
+  phone      String?
+  /// Pay per academic hour, in tenge.
+  hourlyRate Int     @default(0)
+  canTheory  Boolean @default(true)
+  canDriving Boolean @default(true)
+  active     Boolean @default(true)
+
+  /// Optional login account.
+  userId String? @unique
+  user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  groups  Group[]
+  lessons Lesson[]
+
+  createdAt DateTime @default(now())
+}
+
+/// A student belongs to the company, not to a branch. They can sit in one group at a
+/// time, move between groups, and idle in the system once their paid classes run out.
+model Student {
+  id    String  @id @default(cuid())
+  name  String
+  phone String?
+  iin   String?
+  notes String?
+
+  userId String? @unique
+  user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  memberships GroupMembership[]
+  attendances Attendance[]
+  sales       Sale[]
+  refunds     Refund[]
+
+  createdAt DateTime @default(now())
+}
+
+// ─── Groups & lessons ───────────────────────────────────────────────────────
+
+model Group {
+  id        String  @id @default(cuid())
+  name      String
+  branchId  String
+  branch    Branch  @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  teacherId String
+  teacher   Teacher @relation(fields: [teacherId], references: [id], onDelete: Restrict)
+  roomId    String
+  room      Room    @relation(fields: [roomId], references: [id], onDelete: Restrict)
+
+  /// Schedule the lessons were generated from (kept for display).
+  firstLessonAt DateTime
+  durationMin   Int
+  /// ISO weekdays, 1 = Monday … 7 = Sunday.
+  weekdays      Int[]
+  lessonCount   Int
+
+  memberships GroupMembership[]
+  lessons     Lesson[]
+
+  createdAt DateTime @default(now())
+}
+
+/// History of a student's stays in groups. `leftAt = null` is the current group.
+model GroupMembership {
+  id        String    @id @default(cuid())
+  groupId   String
+  group     Group     @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  studentId String
+  student   Student   @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  joinedAt  DateTime  @default(now())
+  leftAt    DateTime?
+
+  @@index([studentId, leftAt])
+  @@index([groupId, leftAt])
+}
+
+enum LessonType {
+  THEORY // group class in a room
+  DRIVING // 1 teacher : 1 student
+  TRIAL // 30-minute trial class, 1 teacher : 1 student
+}
+
+enum LessonStatus {
+  SCHEDULED
+  CANCELLED
+}
+
+model Lesson {
+  id       String       @id @default(cuid())
+  type     LessonType
+  status   LessonStatus @default(SCHEDULED)
+  startsAt DateTime
+  endsAt   DateTime
+
+  branchId  String
+  branch    Branch  @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  roomId    String?
+  room      Room?   @relation(fields: [roomId], references: [id], onDelete: SetNull)
+  teacherId String
+  teacher   Teacher @relation(fields: [teacherId], references: [id], onDelete: Restrict)
+
+  /// Set for THEORY lessons that are part of a group curriculum.
+  groupId String?
+  group   Group?  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  /// 1-based position in the group curriculum.
+  number  Int?
+
+  notes String?
+
+  attendances Attendance[]
+
+  createdAt DateTime @default(now())
+
+  @@index([branchId, startsAt])
+  @@index([teacherId, startsAt])
+  @@index([groupId])
+}
+
+enum AttendanceStatus {
+  EXPECTED // booked, not marked yet
+  PRESENT
+  ABSENT // still counts as a used class
+  EXCUSED // does not count as used
+}
+
+model Attendance {
+  id        String           @id @default(cuid())
+  lessonId  String
+  lesson    Lesson           @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  studentId String
+  student   Student          @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  status    AttendanceStatus @default(EXPECTED)
+
+  @@unique([lessonId, studentId])
+  @@index([studentId])
+}
+
+// ─── Sales ──────────────────────────────────────────────────────────────────
+
+model Sale {
+  id         String  @id @default(cuid())
+  studentId  String
+  student    Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  managerId  String?
+  manager    User?   @relation("SaleManager", fields: [managerId], references: [id], onDelete: SetNull)
+  branchId   String?
+  branch     Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
+
+  theoryClasses   Int     @default(0)
+  drivingClasses  Int     @default(0)
+  /// Medical certificate 073У.
+  spravka         Boolean @default(false)
+  pddSubscription Boolean @default(false)
+  /// Total paid, in tenge.
+  amount          Int
+  note            String?
+
+  createdAt DateTime @default(now())
+}
+
+/// Return of unused classes.
+model Refund {
+  id             String  @id @default(cuid())
+  studentId      String
+  student        Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  authorId       String?
+  author         User?   @relation("RefundAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  theoryClasses  Int     @default(0)
+  drivingClasses Int     @default(0)
+  amount         Int
+  reason         String?
+
+  createdAt DateTime @default(now())
 }
