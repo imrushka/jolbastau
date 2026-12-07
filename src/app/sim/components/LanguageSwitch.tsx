@@ -6,7 +6,7 @@ export function LanguageSwitch() {
   const { lang, t, setLang } = useSimLang();
 
   return (
-    <div className="fixed right-6 top-6 z-30 flex overflow-hidden rounded-full border border-black/15 text-[18px] font-semibold">
+    <div className="absolute right-6 top-6 z-30 flex overflow-hidden rounded-full border border-black/15 text-[18px] font-semibold">
       <button
         type="button"
         onClick={() => setLang("ru")}

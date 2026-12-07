@@ -1,174 +1,180 @@
 "use client";
 
-import { motion } from "framer-motion";
+import { AnimatePresence, motion } from "framer-motion";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useSimDispatch, useSimState } from "../../state/sim-context";
 import { useSimLang } from "../../state/use-sim-lang";
 import { SIM_CONFIG } from "@/lib/sim/config";
-import { applyDiscount } from "@/lib/sim/pricing";
+import { applyDiscount, computePrice, monthlyPayment } from "@/lib/sim/pricing";
+import { CUSTOM_SLOT } from "@/lib/sim/reducer";
 import { PriceTag } from "./PriceTag";
-import type { PriceResult } from "@/lib/sim/types";
+import type { CartContents } from "@/lib/sim/types";
 
-const CARD_WIDTH = 300;
-const CARD_GAP = 320;
+const CARD_WIDTH = 400;
+const CARD_GAP = 430;
+const SLOTS = [...SIM_CONFIG.theoryPackages.map((p) => p.id), CUSTOM_SLOT];
 
-export function Roulette({ result }: { result: PriceResult }) {
+/**
+ * Position of card `i` relative to the selected card on a circular track: 0 = front,
+ * 1 = right, -1 = left, 2 = parked behind the front card (only with 4+ cards).
+ * Every card stays mounted so each move animates instead of popping in/out.
+ */
+function ringOffset(i: number, active: number): number {
+  const n = SLOTS.length;
+  const d = (((i - active) % n) + n) % n;
+  return d > n / 2 ? d - n : d;
+}
+
+export function Roulette() {
   const { cart } = useSimState();
   const dispatch = useSimDispatch();
   const { t } = useSimLang();
-  const s = t.calculator.cart;
   const currency = SIM_CONFIG.currency;
-  const packages = SIM_CONFIG.theoryPackages;
 
-  const slots = [...packages.map((p) => p.id), "custom"];
-  // matchedPackageId alone is ambiguous (theory and practice packages share ids like "comfort"),
-  // so confirm the match is actually a *theory* package before pointing the roulette at it —
-  // otherwise a pure-practice "comfort" match would wrongly highlight the theory "Комфорт" card.
-  const isTheoryMatch =
-    result.matchedPackageId !== "custom" && result.componentIds[0] === `theoryPackage:${result.matchedPackageId}`;
-  const activeIndex = isTheoryMatch ? packages.findIndex((p) => p.id === result.matchedPackageId) : slots.length - 1;
-  const isCustomActive = activeIndex === slots.length - 1;
+  const activeIndex = Math.max(0, SLOTS.indexOf(cart.slot));
+  const select = (slot: string) => dispatch({ type: "SELECT_SLOT", slot });
+  const step = (delta: 1 | -1) => select(SLOTS[(activeIndex + delta + SLOTS.length) % SLOTS.length]);
 
-  const goTo = (delta: 1 | -1) => {
-    const currentReal = packages.findIndex((p) => p.id === result.matchedPackageId);
-    const base = currentReal === -1 ? 0 : currentReal;
-    const next = (base + delta + packages.length) % packages.length;
-    dispatch({ type: "APPLY_PACKAGE", packageId: packages[next].id });
+  const customContents: CartContents = cart.customDraft ?? {
+    theory: cart.theory,
+    med073: cart.med073,
+    pdd: cart.pdd,
+    hours: cart.hours,
   };
+  const customResult = computePrice(customContents, SIM_CONFIG);
 
   return (
-    <div className="relative">
-      <div className="relative h-[300px] overflow-hidden">
-        {slots.map((id, i) => {
-          const offset = i - activeIndex;
-          if (Math.abs(offset) > 1) return null;
-          const isCustom = id === "custom";
-          const pkg = isCustom ? null : packages.find((p) => p.id === id)!;
-          const copy = isCustom ? null : t.calculator.packages.theory[id as keyof typeof t.calculator.packages.theory];
-          const price = isCustom ? result.total : pkg!.price;
-          const discounted = isCustom ? result.totalWithDiscount : applyDiscount(pkg!.price, SIM_CONFIG);
-          const title = isCustom ? s.customTitle : copy!.title;
+    <div className="flex w-full flex-col items-center">
+      <div
+        className="relative h-[520px] w-full overflow-hidden"
+        style={{
+          maskImage: "linear-gradient(to right, transparent, black 14%, black 86%, transparent)",
+          WebkitMaskImage: "linear-gradient(to right, transparent, black 14%, black 86%, transparent)",
+        }}
+      >
+        {SLOTS.map((id, i) => {
+          const offset = ringOffset(i, activeIndex);
           const front = offset === 0;
+          const parked = Math.abs(offset) > 1;
+          const isCustom = id === CUSTOM_SLOT;
+          const pkg = SIM_CONFIG.theoryPackages.find((p) => p.id === id);
+
+          const price = isCustom ? customResult.total : pkg!.price;
+          const discounted = isCustom ? customResult.totalWithDiscount : applyDiscount(pkg!.price, SIM_CONFIG);
+          const monthly = monthlyPayment(cart.payToday ? discounted : price, SIM_CONFIG);
+          const copy = isCustom ? null : t.calculator.packages.theory[id as keyof typeof t.calculator.packages.theory];
 
           return (
             <motion.div
               key={id}
               initial={false}
               animate={{
-                x: offset * CARD_GAP,
-                scale: front ? 1 : 0.82,
-                opacity: front ? 1 : 0.3,
-                zIndex: front ? 2 : 1,
+                x: parked ? 0 : offset * CARD_GAP,
+                y: "-50%",
+                scale: front ? 1 : parked ? 0.6 : 0.86,
+                opacity: front ? 1 : parked ? 0 : 0.6,
               }}
-              transition={{ type: "spring", stiffness: 260, damping: 28 }}
-              style={{ width: CARD_WIDTH }}
-              className={`absolute left-1/2 top-0 -translate-x-1/2 rounded-[22px] border p-5 ${
-                front ? "border-[#1C8A42]/60 bg-[#4FCB73]/[0.06] shadow-lg" : "border-black/10 bg-white"
-              }`}
+              transition={{ type: "spring", stiffness: 210, damping: 26 }}
+              style={{ width: CARD_WIDTH, marginLeft: -CARD_WIDTH / 2, zIndex: front ? 3 : parked ? 1 : 2 }}
+              onClick={front ? undefined : () => select(id)}
+              className={`absolute left-1/2 top-1/2 flex flex-col rounded-[28px] border bg-white p-7 ${
+                front
+                  ? "border-[#1C8A42]/60 shadow-[0_18px_40px_-18px_rgba(28,138,66,0.45)]"
+                  : "cursor-pointer border-black/10"
+              } ${parked ? "pointer-events-none" : ""}`}
             >
-              {!isCustom && pkg?.badge && front && (
-                <span className="absolute -top-2.5 right-4 rounded-full bg-[#4FCB73] px-2 py-0.5 text-[11px] font-bold text-[#0B3D1F]">
+              {!isCustom && pkg?.badge && (
+                <span className="absolute -top-3 right-5 rounded-full bg-[#4FCB73] px-3 py-1 text-[12px] font-bold text-[#0B3D1F]">
                   {t.calculator.packages.best}
                 </span>
               )}
 
-              {isCustom ? (
-                front ? (
-                  <CustomChecklist result={result} />
+              <div className={front ? "" : "pointer-events-none"}>
+                <p className="text-[28px] font-bold text-[#10231A]">
+                  {isCustom ? t.calculator.cart.customTitle : copy!.title}
+                </p>
+
+                {isCustom ? (
+                  <CustomChecklist contents={customContents} />
                 ) : (
-                  <p className="text-[15px] font-semibold text-[#10231A]/70">{title}</p>
-                )
-              ) : (
-                <>
-                  <p className="text-[16px] font-semibold text-[#10231A]">{title}</p>
-                  {front && <p className="mt-2 text-[13px] leading-snug text-[#10231A]/55">{copy!.desc}</p>}
-                  <div className="mt-3">
-                    <PriceTag price={price} discountedPrice={discounted} payToday={cart.payToday} currency={currency} size="md" />
-                  </div>
-                  <p className="mt-1 text-[13px] text-[#10231A]/45">{pkg!.hours} ч.</p>
-                </>
-              )}
+                  <>
+                    <p className="mt-3 text-[17px] leading-snug text-[#10231A]/65">{copy!.desc}</p>
+                    <p className="mt-3 text-[17px] font-medium text-[#10231A]/50">{pkg!.hours} ч.</p>
+                  </>
+                )}
+
+                <div className="mt-5 border-t border-black/[0.07] pt-5">
+                  <PriceTag
+                    price={price}
+                    discountedPrice={discounted}
+                    payToday={cart.payToday}
+                    currency={currency}
+                    size="lg"
+                  />
+                  <AnimatePresence mode="wait" initial={false}>
+                    <motion.p
+                      key={monthly}
+                      initial={{ opacity: 0, y: 4 }}
+                      animate={{ opacity: 1, y: 0 }}
+                      exit={{ opacity: 0, y: -4 }}
+                      transition={{ duration: 0.2 }}
+                      className="mt-2 text-[17px] font-medium text-[#10231A]/65"
+                    >
+                      {t.calculator.cart.perMonth.replace("{amount}", monthly.toLocaleString("ru-RU"))}
+                    </motion.p>
+                  </AnimatePresence>
+                </div>
+              </div>
             </motion.div>
           );
         })}
       </div>
 
-      <button
-        type="button"
-        onClick={() => goTo(-1)}
-        aria-label="prev"
-        className="sim-glow absolute left-0 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-black/15 bg-white text-[#10231A]/70"
-      >
-        <ChevronLeft size={18} />
-      </button>
-      <button
-        type="button"
-        onClick={() => goTo(1)}
-        aria-label="next"
-        className="sim-glow absolute right-0 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-full border border-black/15 bg-white text-[#10231A]/70"
-      >
-        <ChevronRight size={18} />
-      </button>
-
-      <div className="mt-2 flex justify-center gap-1.5">
-        {slots.map((id, i) => (
-          <span
-            key={id}
-            className={`h-1.5 w-1.5 rounded-full ${i === activeIndex ? "bg-[#4FCB73]" : "bg-black/15"}`}
-          />
-        ))}
+      <div className="mt-2 flex items-center gap-5">
+        <StepButton label="prev" onClick={() => step(-1)}>
+          <ChevronLeft size={22} />
+        </StepButton>
+        <div className="flex gap-2">
+          {SLOTS.map((id, i) => (
+            <button
+              key={id}
+              type="button"
+              aria-label={id}
+              onClick={() => select(id)}
+              className={`h-2.5 rounded-full transition-all duration-300 ${
+                i === activeIndex ? "w-7 bg-[#4FCB73]" : "w-2.5 bg-black/15"
+              }`}
+            />
+          ))}
+        </div>
+        <StepButton label="next" onClick={() => step(1)}>
+          <ChevronRight size={22} />
+        </StepButton>
       </div>
-
-      {isCustomActive ? (
-        <p className="mt-2 text-center text-[13px] text-[#10231A]/45">{s.customComposition}</p>
-      ) : null}
     </div>
   );
 }
 
-/** The only place the interactive cart-builder (checkboxes + hours) appears — the custom card. */
-function CustomChecklist({ result }: { result: PriceResult }) {
-  const { cart } = useSimState();
+/** The only place the interactive cart-builder appears — inside the Custom card. */
+function CustomChecklist({ contents }: { contents: CartContents }) {
   const dispatch = useSimDispatch();
   const { t } = useSimLang();
   const s = t.calculator.cart;
-  const currency = SIM_CONFIG.currency;
+  const update = (patch: Partial<CartContents>) => dispatch({ type: "UPDATE_CART", patch });
 
   return (
-    <div className="flex flex-col gap-2">
-      <p className="text-[16px] font-semibold text-[#10231A]">{s.customTitle}</p>
+    <div className="mt-4 flex flex-col gap-2">
+      <Check checked={contents.theory} onChange={(v) => update({ theory: v })} label={s.theory} />
+      <Check checked={contents.med073} onChange={(v) => update({ med073: v })} label={s.med073} />
+      <Check checked={contents.pdd} onChange={(v) => update({ pdd: v })} label={s.pdd} />
 
-      <Check
-        checked={cart.theory}
-        onChange={(v) => dispatch({ type: "UPDATE_CART", patch: { theory: v } })}
-        label={s.theory}
-      />
-      <Check
-        checked={cart.med073}
-        onChange={(v) => dispatch({ type: "UPDATE_CART", patch: { med073: v } })}
-        label={s.med073}
-      />
-      <Check checked={cart.pdd} onChange={(v) => dispatch({ type: "UPDATE_CART", patch: { pdd: v } })} label={s.pdd} />
-
-      <div className="mt-1 flex items-center justify-between rounded-lg border border-black/[0.06] bg-[#F6F8F7] px-3 py-2">
-        <span className="text-[14px] text-[#10231A]/80">{s.hours}</span>
+      <div className="flex items-center justify-between rounded-xl border border-black/[0.06] bg-[#F6F8F7] px-4 py-2">
+        <span className="text-[17px] text-[#10231A]/85">{s.hours}</span>
         <div className="flex items-center gap-2">
-          <Stepper onClick={() => dispatch({ type: "UPDATE_CART", patch: { hours: Math.max(0, cart.hours - 1) } })}>
-            −
-          </Stepper>
-          <span className="w-7 text-center text-[16px] font-bold text-[#10231A]">{cart.hours}</span>
-          <Stepper onClick={() => dispatch({ type: "UPDATE_CART", patch: { hours: cart.hours + 1 } })}>+</Stepper>
+          <Stepper onClick={() => update({ hours: Math.max(0, contents.hours - 1) })}>−</Stepper>
+          <span className="w-8 text-center text-[18px] font-bold text-[#10231A]">{contents.hours}</span>
+          <Stepper onClick={() => update({ hours: contents.hours + 1 })}>+</Stepper>
         </div>
-      </div>
-
-      <div className="mt-1">
-        <PriceTag
-          price={result.total}
-          discountedPrice={result.totalWithDiscount}
-          payToday={cart.payToday}
-          currency={currency}
-          size="md"
-        />
       </div>
     </div>
   );
@@ -176,12 +182,12 @@ function CustomChecklist({ result }: { result: PriceResult }) {
 
 function Check({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
-    <label className="flex items-center gap-2.5 rounded-lg border border-black/[0.06] bg-[#F6F8F7] px-3 py-2 text-[14px] text-[#10231A]/85">
+    <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-black/[0.06] bg-[#F6F8F7] px-4 py-2.5 text-[17px] text-[#10231A]/85">
       <input
         type="checkbox"
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
-        className="h-4 w-4 accent-[#1C8A42]"
+        className="h-5 w-5 accent-[#1C8A42]"
       />
       {label}
     </label>
@@ -193,7 +199,20 @@ function Stepper({ onClick, children }: { onClick: () => void; children: React.R
     <button
       type="button"
       onClick={onClick}
-      className="flex h-7 w-7 items-center justify-center rounded-full bg-black/5 text-[16px] text-[#10231A] hover:bg-black/10"
+      className="flex h-8 w-8 items-center justify-center rounded-full bg-black/5 text-[18px] text-[#10231A] hover:bg-black/10"
+    >
+      {children}
+    </button>
+  );
+}
+
+function StepButton({ label, onClick, children }: { label: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={onClick}
+      className="flex h-11 w-11 items-center justify-center rounded-full border border-black/15 bg-white text-[#10231A]/75 shadow-sm transition-colors hover:border-[#1C8A42] hover:text-[#1C8A42]"
     >
       {children}
     </button>

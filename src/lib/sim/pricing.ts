@@ -1,6 +1,5 @@
 import type {
   CartInput,
-  Installment,
   PriceLineItem,
   PriceResult,
   PracticePackageDef,
@@ -156,20 +155,9 @@ export function computePrice(cart: CartInput, config: SimConfig): PriceResult {
   // best is always set: tOptions/pCombos each contain at least one (empty) option.
   const winner = best as Candidate;
 
-  const separateSum = computeSeparateSum(cart, config, winner.actualHours);
-  const totalWithDiscount = applyDiscount(winner.total, config);
-  const installments: Installment[] = config.installmentMonths.map((months) => ({
-    months,
-    monthly: Math.ceil(winner.total / months),
-  }));
-  const savings = Math.max(0, separateSum - winner.total);
-
   return {
     total: winner.total,
-    totalWithDiscount,
-    separateSum,
-    savings,
-    installments,
+    totalWithDiscount: applyDiscount(winner.total, config),
     actualHours: winner.actualHours,
     coveredHours: winner.coveredHours,
     remainingHours: winner.remainingHours,
@@ -184,14 +172,9 @@ export function applyDiscount(price: number, config: SimConfig): number {
   return Math.round(price * (1 - config.discountToday));
 }
 
-/** What the cart would cost with zero packages, at the quantity actually delivered (actualHours). */
-function computeSeparateSum(cart: CartInput, config: SimConfig, actualHours: number): number {
-  let sum = 0;
-  if (cart.theory) sum += config.separate.theory;
-  if (cart.pdd) sum += config.separate.pdd;
-  if (cart.med073) sum += config.separate.med073;
-  sum += actualHours * config.separate.hour;
-  return sum;
+/** Monthly payment over the financing term, rounded up to the next tenge. */
+export function monthlyPayment(price: number, config: SimConfig): number {
+  return Math.ceil(price / config.financingMonths);
 }
 
 export function pluralRuHours(n: number): string {

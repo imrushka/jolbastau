@@ -8,7 +8,7 @@ import type { SimConfig } from "./types";
 export const SIM_CONFIG: SimConfig = {
   currency: "₸",
   discountToday: 0.1,
-  installmentMonths: [12, 24],
+  financingMonths: 24,
 
   separate: {
     theory: 35000,
@@ -32,7 +32,6 @@ export const SIM_CONFIG: SimConfig = {
   lowHoursWarning: { ifNoExperienceBelow: 3, recommend: 5 },
 
   timeline: {
-    fromScratchMonths: 4,
     practiceWeeksFromScratch: 12,
   },
 

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { computePrice } from "./pricing";
+import { applyDiscount, computePrice, monthlyPayment } from "./pricing";
 import { SIM_CONFIG } from "./config";
 import type { CartInput } from "./types";
 
@@ -93,11 +93,12 @@ test("10% discount on 118000 -> 106200 exactly, no float drift", () => {
   assert.equal(r.totalWithDiscount, 106200);
 });
 
-test("installments on 99900 -> 12mo and 24mo, rounded up, pre-discount", () => {
-  const r = computePrice(cart({ theory: true, med073: true, pdd: true, hours: 5 }), SIM_CONFIG);
-  assert.equal(r.total, 99900);
-  assert.deepEqual(
-    r.installments.map((i) => i.monthly),
-    [8325, 4163],
-  );
+test("24-month payment on 99900 -> 4163/mo, rounded up", () => {
+  assert.equal(monthlyPayment(99900, SIM_CONFIG), 4163);
+});
+
+test("24-month payment follows the pay-today discount: 99900 -> 89910 -> 3747/mo", () => {
+  const discounted = applyDiscount(99900, SIM_CONFIG);
+  assert.equal(discounted, 89910);
+  assert.equal(monthlyPayment(discounted, SIM_CONFIG), 3747);
 });

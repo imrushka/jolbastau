@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useSimDispatch, useSimState } from "../state/sim-context";
 import { useSimLang } from "../state/use-sim-lang";
@@ -11,6 +11,20 @@ import { VideoModal } from "./VideoModal";
 import { ResetConfirm } from "./ResetConfirm";
 
 const LONG_PRESS_MS = 2000;
+const STAGE_W = 1920;
+const STAGE_H = 1080;
+
+/** Scale factor that fits the fixed 1920×1080 stage inside the window — guarantees no page ever scrolls. */
+function useStageScale(): number {
+  const [scale, setScale] = useState(0);
+  useLayoutEffect(() => {
+    const update = () => setScale(Math.min(window.innerWidth / STAGE_W, window.innerHeight / STAGE_H));
+    update();
+    window.addEventListener("resize", update);
+    return () => window.removeEventListener("resize", update);
+  }, []);
+  return scale;
+}
 
 export function SimShell({ children }: { children: ReactNode }) {
   const state = useSimState();
@@ -18,6 +32,7 @@ export function SimShell({ children }: { children: ReactNode }) {
   const { setLang, t } = useSimLang();
   const [pressing, setPressing] = useState(false);
   const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scale = useStageScale();
 
   useEffect(() => {
     try {
@@ -70,39 +85,46 @@ export function SimShell({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className="fixed inset-0 z-0 flex h-screen w-screen flex-col overflow-hidden bg-white text-[#10231A]">
+    <div className="fixed inset-0 z-0 overflow-hidden bg-white text-[#10231A]">
+      {/* Inside a transformed element, `fixed`/`absolute` children position against the stage,
+          so everything below scales together as one 1920×1080 slide. */}
       <div
-        className="pointer-events-none fixed inset-0 z-0 opacity-70"
+        className="absolute left-1/2 top-1/2 overflow-hidden"
         style={{
-          background:
-            "radial-gradient(60% 50% at 15% 0%, rgba(79,203,115,0.07), transparent), radial-gradient(50% 40% at 100% 100%, rgba(240,180,41,0.05), transparent)",
+          width: STAGE_W,
+          height: STAGE_H,
+          transform: `translate(-50%, -50%) scale(${scale})`,
+          visibility: scale ? "visible" : "hidden",
         }}
-      />
-
-      <LanguageSwitch />
-      <ProgressDots />
-
-      <button
-        type="button"
-        onPointerDown={startPress}
-        onPointerUp={cancelPress}
-        onPointerLeave={cancelPress}
-        className="sim-logo fixed left-6 top-6 z-30 flex items-center gap-3"
-        aria-label="reset"
       >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src="/logo.png" alt="" width={34} height={34} className="rounded-lg" />
-        <span className="text-[17px] font-bold tracking-wide text-[#10231A]">{t.common.companyName}</span>
-        {pressing && <span className="sim-progress-ring" aria-hidden />}
-      </button>
+        <div
+          className="pointer-events-none absolute inset-0 opacity-70"
+          style={{
+            background:
+              "radial-gradient(60% 50% at 15% 0%, rgba(79,203,115,0.07), transparent), radial-gradient(50% 40% at 100% 100%, rgba(240,180,41,0.05), transparent)",
+          }}
+        />
 
-      {/* Relative (not absolute) positioning here would let the entering/exiting screens stack
-          and shove each other during the crossfade; pinning both to this box keeps the morph
-          between the journey timeline and the calculator timeline clean. mode="sync" (the
-          AnimatePresence default — left unset) is required too: mode="wait" fully unmounts the
-          old screen before the new one mounts, so there's never a frame where the two
-          layoutId-matched timeline points coexist for framer-motion to animate between. */}
-      <div className="relative z-10 flex-1 overflow-hidden">
+        <LanguageSwitch />
+        <ProgressDots onStep={goRelative} />
+
+        <button
+          type="button"
+          onPointerDown={startPress}
+          onPointerUp={cancelPress}
+          onPointerLeave={cancelPress}
+          className="sim-logo absolute left-6 top-6 z-30 flex items-center gap-3"
+          aria-label="reset"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/logo.png" alt="" width={34} height={34} className="rounded-lg" />
+          <span className="text-[17px] font-bold tracking-wide text-[#10231A]">{t.common.companyName}</span>
+          {pressing && <span className="sim-progress-ring" aria-hidden />}
+        </button>
+
+        {/* Screens are absolutely stacked and AnimatePresence runs in its default (sync) mode so the
+            outgoing and incoming screens briefly coexist — required for the layoutId morph between
+            the journey timeline and the timeline page. mode="wait" would unmount first and kill it. */}
         <AnimatePresence>
           <motion.div
             key={state.screen}
@@ -110,7 +132,7 @@ export function SimShell({ children }: { children: ReactNode }) {
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -14 }}
             transition={{ duration: 0.28, ease: "easeOut" }}
-            className="absolute inset-0 h-full"
+            className="absolute inset-0 z-10"
           >
             {children}
           </motion.div>

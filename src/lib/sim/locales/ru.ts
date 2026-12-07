@@ -97,11 +97,12 @@ export const ru = {
 
   journey: {
     title: "Путь к правам",
-    next: "Далее: собрать свой пакет →",
   },
 
   calculator: {
     timeline: {
+      title: "Как пройдёт обучение",
+      approxMonth: "≈ 1 месяц",
       start: "Старт",
       month1: "1 месяц",
       month2: "2 месяца",
@@ -138,28 +139,14 @@ export const ru = {
       med073: "Справка 073У",
       pdd: "Тесты ПДД",
       hours: "Часы практики",
-      composition: "Состав",
-      customComposition: "Отдельные услуги",
-      payToday: "Оплачу сегодня (−10%)",
-      payLater: "Оплачу позже",
+      payTodayShort: "Сегодня −10%",
+      payLaterShort: "Позже",
+      perMonth: "от {amount} ₸/мес · рассрочка 24 мес.",
       lowHoursWarning: "Этого мало, чтобы подготовиться к экзамену. Рекомендуем взять хотя бы от {n} часов",
       pickHours: "Выбрать {n} часов",
       theoryOnlyHint: "Добавьте {price} ₸ и получите {hours} часа вождения (пакет Старт)",
       add: "Добавить",
       betterPackage: "Пакет {name} выгоднее: {hours} часов за {price} ₸ вместо {reqHours} часов за {reqPrice} ₸",
-      savings: "Экономия {amount} ₸ по сравнению с покупкой по отдельности",
-      separateLabel: "По отдельности",
-      comboLabel: "Ваш пакет",
-    },
-
-    totals: {
-      discountBadge: "−10% при оплате сегодня, после пробного урока",
-      timeToLicense: "Срок до прав",
-      fromScratch: "≈ {n} месяца",
-      installmentsTitle: "Рассрочка",
-      installmentLine: "{months} мес. — от {amount} ₸/мес",
-      installmentNote: "расчёт без скидки, до оформления рассрочки",
-      allIncluded: "Всё включено, без скрытых доплат · Свой автодром · Обучение на русском и казахском",
     },
 
     packages: {
@@ -175,15 +162,6 @@ export const ru = {
         comfort: { title: "Комфорт" },
         premium: { title: "Премиум" },
       },
-    },
-
-    lineItems: {
-      theoryPackage: "Пакет теории",
-      practicePackage: "Пакет практики",
-      separateTheory: "Теория + сертификат",
-      separatePdd: "Тесты ПДД",
-      separateMed073: "Справка 073У",
-      extraHours: "Дополнительные часы",
     },
   },
 };

@@ -1,40 +1,48 @@
-import type { SimAction, SimState } from "./types";
+import type { CartContents, CartState, SimAction, SimState } from "./types";
 import { SIM_CONFIG } from "./config";
 
-const comfortTheory = SIM_CONFIG.theoryPackages.find((p) => p.id === "comfort")!;
+export const CUSTOM_SLOT = "custom";
 
-export const initialCart = {
-  theory: true,
-  med073: true,
-  pdd: true,
-  hours: comfortTheory.hours,
-  payToday: true,
-};
+function packageContents(packageId: string): CartContents | null {
+  const pkg = SIM_CONFIG.theoryPackages.find((p) => p.id === packageId);
+  if (!pkg) return null;
+  return {
+    theory: true,
+    pdd: pkg.includes.includes("pdd"),
+    med073: pkg.includes.includes("med073"),
+    hours: pkg.hours,
+  };
+}
+
+function contentsOf(cart: CartState): CartContents {
+  return { theory: cart.theory, med073: cart.med073, pdd: cart.pdd, hours: cart.hours };
+}
+
+const DEFAULT_SLOT = "comfort";
+
+function freshCart(): CartState {
+  return { ...packageContents(DEFAULT_SLOT)!, slot: DEFAULT_SLOT, customDraft: null, payToday: true };
+}
 
 export const initialState: SimState = {
   screen: "intro",
   lang: "ru",
   answers: { experience: null, transmission: null, urgency: null },
-  cart: { ...initialCart },
-  cartInitialized: false,
+  cart: freshCart(),
   openVideoId: null,
   resetConfirmOpen: false,
   activeJourneyPanel: 0,
-  hoveredBarId: null,
 };
 
-function autoPopulateCart(state: SimState): SimState {
-  return {
-    ...state,
-    cartInitialized: true,
-    cart: {
-      theory: true,
-      med073: true,
-      pdd: true,
-      hours: comfortTheory.hours,
-      payToday: true,
-    },
-  };
+function selectSlot(cart: CartState, slot: string): CartState {
+  if (slot === CUSTOM_SLOT) {
+    // First visit copies whatever package was showing; later visits restore the remembered draft.
+    const draft = cart.customDraft ?? contentsOf(cart);
+    return { ...cart, ...draft, slot, customDraft: draft };
+  }
+  const contents = packageContents(slot);
+  if (!contents) return cart;
+  return { ...cart, ...contents, slot };
 }
 
 export function reducer(state: SimState, action: SimAction): SimState {
@@ -52,26 +60,17 @@ export function reducer(state: SimState, action: SimAction): SimState {
     case "ANSWER":
       return { ...state, answers: { ...state.answers, ...action.patch } };
 
-    case "ENTER_CALCULATOR":
-      return state.cartInitialized ? state : autoPopulateCart(state);
-
-    case "UPDATE_CART":
-      return { ...state, cart: { ...state.cart, ...action.patch } };
-
-    case "APPLY_PACKAGE": {
-      const pkg = SIM_CONFIG.theoryPackages.find((p) => p.id === action.packageId);
-      if (!pkg) return state;
-      return {
-        ...state,
-        cart: {
-          ...state.cart,
-          theory: true,
-          pdd: pkg.includes.includes("pdd"),
-          med073: pkg.includes.includes("med073"),
-          hours: pkg.hours,
-        },
-      };
+    case "UPDATE_CART": {
+      // Any edit to the contents is, by definition, a custom setup — move to (and stay on) the Custom card.
+      const draft = { ...contentsOf(state.cart), ...action.patch };
+      return { ...state, cart: { ...state.cart, ...draft, slot: CUSTOM_SLOT, customDraft: draft } };
     }
+
+    case "SELECT_SLOT":
+      return { ...state, cart: selectSlot(state.cart, action.slot) };
+
+    case "SET_PAY_TODAY":
+      return { ...state, cart: { ...state.cart, payToday: action.payToday } };
 
     case "OPEN_VIDEO":
       return { ...state, openVideoId: action.id };
@@ -80,9 +79,6 @@ export function reducer(state: SimState, action: SimAction): SimState {
 
     case "SET_JOURNEY_PANEL":
       return { ...state, activeJourneyPanel: action.index };
-
-    case "SET_HOVERED_BAR":
-      return { ...state, hoveredBarId: action.id };
 
     case "REQUEST_RESET":
       return { ...state, resetConfirmOpen: true };

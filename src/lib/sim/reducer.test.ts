@@ -2,52 +2,70 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { reducer, initialState } from "./reducer";
 
-test("ENTER_CALCULATOR auto-populates the cart exactly once", () => {
-  let state = initialState;
-  state = reducer(state, { type: "ENTER_CALCULATOR" });
-  assert.equal(state.cartInitialized, true);
-  assert.equal(state.cart.theory, true);
-
-  // Manual edit afterward...
-  state = reducer(state, { type: "UPDATE_CART", patch: { hours: 9 } });
-  // ...must survive a second ENTER_CALCULATOR (guard prevents re-running auto-populate).
-  state = reducer(state, { type: "ENTER_CALCULATOR" });
-  assert.equal(state.cart.hours, 9);
+test("the cart starts on the Comfort package", () => {
+  assert.equal(initialState.cart.slot, "comfort");
+  assert.equal(initialState.cart.hours, 5);
 });
 
-test("RESET_ALL returns to intro with a fresh cart/answers but keeps the language", () => {
-  let state = initialState;
-  state = reducer(state, { type: "SET_LANG", lang: "kk" });
+test("RESET_ALL returns to intro with a fresh cart but keeps the language", () => {
+  let state = reducer(initialState, { type: "SET_LANG", lang: "kk" });
   state = reducer(state, { type: "GO_TO_SCREEN", screen: "calculator" });
   state = reducer(state, { type: "UPDATE_CART", patch: { hours: 20 } });
-
   state = reducer(state, { type: "RESET_ALL" });
 
   assert.equal(state.screen, "intro");
   assert.equal(state.lang, "kk");
   assert.equal(state.cart.hours, initialState.cart.hours);
-  assert.equal(state.cartInitialized, false);
+  assert.equal(state.cart.customDraft, null);
 });
 
-test("APPLY_PACKAGE sets the cart to exactly match the chosen theory package", () => {
-  let state = initialState;
-  state = reducer(state, { type: "APPLY_PACKAGE", packageId: "premium" });
-  assert.equal(state.cart.hours, 7);
-  assert.equal(state.cart.pdd, true);
-  assert.equal(state.cart.med073, true);
-});
-
-test("APPLY_PACKAGE for the Start package drops pdd/med073 since Start doesn't include them", () => {
-  let state = initialState;
-  state = reducer(state, { type: "APPLY_PACKAGE", packageId: "start" });
+test("SELECT_SLOT on a package sets the cart to exactly that package", () => {
+  const state = reducer(initialState, { type: "SELECT_SLOT", slot: "start" });
+  assert.equal(state.cart.slot, "start");
   assert.equal(state.cart.hours, 3);
   assert.equal(state.cart.pdd, false);
   assert.equal(state.cart.med073, false);
 });
 
+test("first visit to Custom copies the package that was showing", () => {
+  let state = reducer(initialState, { type: "SELECT_SLOT", slot: "premium" });
+  state = reducer(state, { type: "SELECT_SLOT", slot: "custom" });
+  assert.equal(state.cart.slot, "custom");
+  assert.equal(state.cart.hours, 7);
+});
+
+test("Custom remembers its setup across visits to other cards", () => {
+  let state = reducer(initialState, { type: "SELECT_SLOT", slot: "custom" });
+  state = reducer(state, { type: "UPDATE_CART", patch: { hours: 11, pdd: false } });
+  state = reducer(state, { type: "SELECT_SLOT", slot: "start" });
+  assert.equal(state.cart.hours, 3);
+  state = reducer(state, { type: "SELECT_SLOT", slot: "custom" });
+  assert.equal(state.cart.hours, 11);
+  assert.equal(state.cart.pdd, false);
+});
+
+test("Custom stays selected even when its contents exactly match a package", () => {
+  let state = reducer(initialState, { type: "SELECT_SLOT", slot: "custom" });
+  state = reducer(state, { type: "UPDATE_CART", patch: { hours: 5, pdd: true, med073: true, theory: true } });
+  assert.equal(state.cart.slot, "custom");
+});
+
+test("editing the cart while on a package moves to Custom", () => {
+  let state = reducer(initialState, { type: "SELECT_SLOT", slot: "comfort" });
+  state = reducer(state, { type: "UPDATE_CART", patch: { hours: 6 } });
+  assert.equal(state.cart.slot, "custom");
+  assert.equal(state.cart.hours, 6);
+});
+
+test("SET_PAY_TODAY doesn't change the selected card", () => {
+  let state = reducer(initialState, { type: "SELECT_SLOT", slot: "premium" });
+  state = reducer(state, { type: "SET_PAY_TODAY", payToday: false });
+  assert.equal(state.cart.slot, "premium");
+  assert.equal(state.cart.payToday, false);
+});
+
 test("GO_TO_SCREEN resets the active journey panel when entering the journey screen", () => {
-  let state = initialState;
-  state = reducer(state, { type: "SET_JOURNEY_PANEL", index: 3 });
+  let state = reducer(initialState, { type: "SET_JOURNEY_PANEL", index: 3 });
   state = reducer(state, { type: "GO_TO_SCREEN", screen: "journey" });
   assert.equal(state.activeJourneyPanel, 0);
 });

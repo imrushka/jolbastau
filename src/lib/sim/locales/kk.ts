@@ -100,11 +100,12 @@ export const kk = {
 
   journey: {
     title: "Куәлікке дейінгі жол",
-    next: "Келесі: өз пакетіңізді құрастыру →",
   },
 
   calculator: {
     timeline: {
+      title: "Оқу қалай өтеді",
+      approxMonth: "≈ 1 ай",
       start: "Старт",
       month1: "1 ай",
       month2: "2 ай",
@@ -141,28 +142,14 @@ export const kk = {
       med073: "073У анықтамасы",
       pdd: "ЖЖЕ тестілері",
       hours: "Практика сағаттары",
-      composition: "Құрамы",
-      customComposition: "Жеке қызметтер",
-      payToday: "Бүгін төлеймін (−10%)",
-      payLater: "Кейін төлеймін",
+      payTodayShort: "Бүгін −10%",
+      payLaterShort: "Кейін",
+      perMonth: "{amount} ₸/айдан · 24 айға бөліп төлеу",
       lowHoursWarning: "Бұл экзаменге дайындалу үшін жеткіліксіз. Кемінде {n} сағат алуды ұсынамыз",
       pickHours: "{n} сағат таңдау",
       theoryOnlyHint: "{price} ₸ қосыңыз да, {hours} сағат жүргізу алыңыз (Старт пакеті)",
       add: "Қосу",
       betterPackage: "{name} пакеті тиімдірек: {reqHours} сағатқа {reqPrice} ₸ орнына {hours} сағатқа {price} ₸",
-      savings: "Жеке сатып алуға қарағанда {amount} ₸ үнемдеу",
-      separateLabel: "Жеке-жеке",
-      comboLabel: "Сіздің пакетіңіз",
-    },
-
-    totals: {
-      discountBadge: "Бүгін төлегенде −10%, сынақ сабақтан кейін",
-      timeToLicense: "Куәлікке дейінгі мерзім",
-      fromScratch: "≈ {n} ай",
-      installmentsTitle: "Бөліп төлеу",
-      installmentLine: "{months} ай — {amount} ₸/айдан",
-      installmentNote: "жеңілдіксіз есеп, бөліп төлеуді рәсімдеуге дейін",
-      allIncluded: "Бәрі бағаға кіреді, қосымша төлем жоқ · Өз автодромымыз · Орыс және қазақ тілінде оқыту",
     },
 
     packages: {
@@ -178,15 +165,6 @@ export const kk = {
         comfort: { title: "Комфорт" },
         premium: { title: "Премиум" },
       },
-    },
-
-    lineItems: {
-      theoryPackage: "Теория пакеті",
-      practicePackage: "Практика пакеті",
-      separateTheory: "Теория + сертификат",
-      separatePdd: "ЖЖЕ тестілері",
-      separateMed073: "073У анықтамасы",
-      extraHours: "Қосымша сағаттар",
     },
   },
 } satisfies SimDictionary;

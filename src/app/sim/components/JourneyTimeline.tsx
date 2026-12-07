@@ -33,7 +33,7 @@ export function JourneyTimeline({ steps }: JourneyTimelineProps) {
   const activeContent = t.journeySteps[activeId];
 
   return (
-    <div className="flex flex-1 flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       <div className="flex items-center justify-between">
         {steps.map((id, i) => {
           const Icon = ICONS[id];
@@ -84,37 +84,42 @@ export function JourneyTimeline({ steps }: JourneyTimelineProps) {
           animate={{ opacity: 1, y: 0 }}
           exit={{ opacity: 0, y: -6 }}
           transition={{ duration: 0.25 }}
-          className="mt-6 flex flex-1 gap-8 overflow-hidden rounded-[24px] border border-black/[0.08] bg-[#F6F8F7] p-7"
+          className="mt-6 flex min-h-0 flex-1 gap-8 overflow-hidden rounded-[24px] border border-black/[0.08] bg-[#F6F8F7] p-7"
         >
-          <button
-            type="button"
-            onClick={() => dispatch({ type: "OPEN_VIDEO", id: activeId })}
-            className="sim-glow group flex aspect-video w-[38%] shrink-0 flex-col items-center justify-center gap-3 rounded-2xl border border-black/10 bg-black/85"
-          >
-            <span className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-white/50 text-white/85 group-hover:border-[#4FCB73] group-hover:text-[#4FCB73]">
-              <Play size={22} fill="currentColor" />
-            </span>
-          </button>
+          <div className="flex w-[38%] shrink-0 flex-col gap-4">
+            <button
+              type="button"
+              onClick={() => dispatch({ type: "OPEN_VIDEO", id: activeId })}
+              className="sim-glow group flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-2xl border border-black/10 bg-black/85"
+            >
+              <span className="flex h-14 w-14 items-center justify-center rounded-full border-2 border-white/50 text-white/85 group-hover:border-[#4FCB73] group-hover:text-[#4FCB73]">
+                <Play size={22} fill="currentColor" />
+              </span>
+            </button>
 
-          <div className="sim-scrollbar flex-1 overflow-y-auto pr-2">
+            {activeId === "practiceExam" && (
+              <div>
+                <p className="mb-2 text-[13px] font-semibold uppercase tracking-wide text-[#10231A]/40">
+                  {t.common.routeSchema}
+                </p>
+                <RouteSchemaImage />
+              </div>
+            )}
+          </div>
+
+          <div className="min-w-0 flex-1 overflow-hidden">
             <h3 className={text.h2}>{activeContent.title}</h3>
             <ul className="mt-4 space-y-3">
               {activeContent.bullets.map((b, i) => (
-                <li key={i} className="flex gap-3 text-[17px] leading-snug text-[#10231A]/80">
-                  <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-[#1C8A42]" />
+                <li key={i} className="flex gap-3 text-[18px] leading-snug text-[#10231A]/80">
+                  <span className="mt-[8px] h-1.5 w-1.5 shrink-0 rounded-full bg-[#1C8A42]" />
                   <span>{b}</span>
                 </li>
               ))}
             </ul>
 
             {activeId === "practiceExam" && (
-              <div className="mt-6 space-y-5">
-                <div>
-                  <p className="mb-2 text-[13px] font-semibold uppercase tracking-wide text-[#10231A]/40">
-                    {t.common.routeSchema}
-                  </p>
-                  <RouteSchemaImage />
-                </div>
+              <div className="mt-6">
                 <div className="grid grid-cols-2 gap-2">
                   {SIM_CONFIG.exam.exerciseIds.map((id) => (
                     <div
