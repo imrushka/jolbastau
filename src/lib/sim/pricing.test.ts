@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyDiscount, computePrice, monthlyPayment } from "./pricing";
+import { applyDiscount, computePrice, monthlyPayment, pluralForm, separateTotal } from "./pricing";
 import { SIM_CONFIG } from "./config";
 import type { CartInput } from "./types";
 
@@ -101,4 +101,13 @@ test("24-month payment follows the pay-today discount: 99900 -> 89910 -> 3747/mo
   const discounted = applyDiscount(99900, SIM_CONFIG);
   assert.equal(discounted, 89910);
   assert.equal(monthlyPayment(discounted, SIM_CONFIG), 3747);
+});
+
+test("separate total = items bought one by one", () => {
+  assert.equal(separateTotal({ theory: true, med073: true, pdd: true, hours: 5 }, SIM_CONFIG), 35000 + 10000 + 13000 + 50000);
+  assert.equal(separateTotal({ theory: true, med073: false, pdd: false, hours: 3 }, SIM_CONFIG), 65000);
+});
+
+test("russian hour plurals", () => {
+  assert.deepEqual([1, 2, 3, 5, 11, 12, 21, 22, 25].map(pluralForm), ["one", "few", "few", "many", "many", "many", "one", "few", "many"]);
 });

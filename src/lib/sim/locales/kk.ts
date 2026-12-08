@@ -137,6 +137,11 @@ export const kk = {
     },
 
     cart: {
+      theoryFull: "Толық теория курсы + сертификат",
+      autodrom: "Автодромға тегін кіру",
+      driving: "жүргізу",
+      hoursWord: { one: "сағат", few: "сағат", many: "сағат" },
+      separately: "Бөлек алсаңыз {amount} ₸ — үнем {save} ₸",
       title: "Себет",
       customTitle: "Жеке жиынтық",
       theory: "Теория + сертификат",

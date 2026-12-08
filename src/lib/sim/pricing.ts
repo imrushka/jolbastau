@@ -205,3 +205,18 @@ export function lessonsPerWeek(hours: number, config: SimConfig): LessonsPerWeek
   if (perWeek >= 1) return { perWeek: Math.round(perWeek), everyNWeeks: null };
   return { perWeek: 0, everyNWeeks: Math.round(weeks / hours) };
 }
+
+/** What the same contents would cost bought item by item (no package). */
+export function separateTotal(c: CartInput, config: SimConfig): number {
+  const s = config.separate;
+  return (c.theory ? s.theory : 0) + (c.med073 ? s.med073 : 0) + (c.pdd ? s.pdd : 0) + c.hours * s.hour;
+}
+
+/** Russian plural form for hour counts: 1 час, 3 часа, 5 часов, 11 часов, 21 час. */
+export function pluralForm(n: number): "one" | "few" | "many" {
+  const m10 = n % 10;
+  const m100 = n % 100;
+  if (m10 === 1 && m100 !== 11) return "one";
+  if (m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14)) return "few";
+  return "many";
+}

@@ -134,6 +134,11 @@ export const ru = {
     },
 
     cart: {
+      theoryFull: "Полный курс теории + сертификат",
+      autodrom: "Бесплатный вход на автодром",
+      driving: "вождения",
+      hoursWord: { one: "час", few: "часа", many: "часов" },
+      separately: "По отдельности {amount} ₸ — выгода {save} ₸",
       title: "Корзина",
       customTitle: "Свой набор",
       theory: "Теория + сертификат",

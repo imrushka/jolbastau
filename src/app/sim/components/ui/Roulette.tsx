@@ -1,18 +1,20 @@
 "use client";
 
 import { AnimatePresence, motion } from "framer-motion";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Minus } from "lucide-react";
 import { useSimDispatch, useSimState } from "../../state/sim-context";
 import { useSimLang } from "../../state/use-sim-lang";
 import { SIM_CONFIG } from "@/lib/sim/config";
-import { applyDiscount, computePrice, monthlyPayment } from "@/lib/sim/pricing";
+import { applyDiscount, computePrice, monthlyPayment, pluralForm, separateTotal } from "@/lib/sim/pricing";
 import { CUSTOM_SLOT } from "@/lib/sim/reducer";
 import { PriceTag } from "./PriceTag";
 import type { CartContents } from "@/lib/sim/types";
 
-const CARD_WIDTH = 400;
-const CARD_GAP = 430;
+const CARD_WIDTH = 540;
+const CARD_GAP = 600;
 const SLOTS = [...SIM_CONFIG.theoryPackages.map((p) => p.id), CUSTOM_SLOT];
+/** Hour blocks always show at least this many slots, so packages compare at a glance. */
+const HOUR_SCALE = Math.max(...SIM_CONFIG.theoryPackages.map((p) => p.hours));
 
 /**
  * Position of card `i` relative to the selected card on a circular track: 0 = front,
@@ -29,27 +31,23 @@ export function Roulette() {
   const { cart } = useSimState();
   const dispatch = useSimDispatch();
   const { t } = useSimLang();
+  const s = t.calculator.cart;
   const currency = SIM_CONFIG.currency;
 
   const activeIndex = Math.max(0, SLOTS.indexOf(cart.slot));
   const select = (slot: string) => dispatch({ type: "SELECT_SLOT", slot });
   const step = (delta: 1 | -1) => select(SLOTS[(activeIndex + delta + SLOTS.length) % SLOTS.length]);
 
-  const customContents: CartContents = cart.customDraft ?? {
-    theory: cart.theory,
-    med073: cart.med073,
-    pdd: cart.pdd,
-    hours: cart.hours,
-  };
+  const customContents: CartContents = cart.customDraft ?? { theory: cart.theory, med073: cart.med073, pdd: cart.pdd, hours: cart.hours };
   const customResult = computePrice(customContents, SIM_CONFIG);
 
   return (
     <div className="flex w-full flex-col items-center">
       <div
-        className="relative h-[520px] w-full overflow-hidden"
+        className="relative h-[680px] w-full overflow-hidden"
         style={{
-          maskImage: "linear-gradient(to right, transparent, black 14%, black 86%, transparent)",
-          WebkitMaskImage: "linear-gradient(to right, transparent, black 14%, black 86%, transparent)",
+          maskImage: "linear-gradient(to right, transparent, black 12%, black 88%, transparent)",
+          WebkitMaskImage: "linear-gradient(to right, transparent, black 12%, black 88%, transparent)",
         }}
       >
         {SLOTS.map((id, i) => {
@@ -59,10 +57,16 @@ export function Roulette() {
           const isCustom = id === CUSTOM_SLOT;
           const pkg = SIM_CONFIG.theoryPackages.find((p) => p.id === id);
 
+          const contents: CartContents = isCustom
+            ? customContents
+            : { theory: pkg!.includes.includes("theory"), med073: pkg!.includes.includes("med073"), pdd: pkg!.includes.includes("pdd"), hours: pkg!.hours };
           const price = isCustom ? customResult.total : pkg!.price;
           const discounted = isCustom ? customResult.totalWithDiscount : applyDiscount(pkg!.price, SIM_CONFIG);
-          const monthly = monthlyPayment(cart.payToday ? discounted : price, SIM_CONFIG);
-          const copy = isCustom ? null : t.calculator.packages.theory[id as keyof typeof t.calculator.packages.theory];
+          const shown = cart.payToday ? discounted : price;
+          const monthly = monthlyPayment(shown, SIM_CONFIG);
+          const separately = separateTotal(contents, SIM_CONFIG);
+          const save = separately - shown;
+          const title = isCustom ? s.customTitle : t.calculator.packages.theory[id as keyof typeof t.calculator.packages.theory].title;
 
           return (
             <motion.div
@@ -72,45 +76,40 @@ export function Roulette() {
                 x: parked ? 0 : offset * CARD_GAP,
                 y: "-50%",
                 scale: front ? 1 : parked ? 0.6 : 0.86,
-                opacity: front ? 1 : parked ? 0 : 0.6,
+                opacity: front ? 1 : parked ? 0 : 0.55,
               }}
               transition={{ type: "spring", stiffness: 210, damping: 26 }}
               style={{ width: CARD_WIDTH, marginLeft: -CARD_WIDTH / 2, zIndex: front ? 3 : parked ? 1 : 2 }}
               onClick={front ? undefined : () => select(id)}
               className={`absolute left-1/2 top-1/2 flex flex-col rounded-[28px] border bg-white p-7 ${
-                front
-                  ? "border-[#1C8A42]/60 shadow-[0_18px_40px_-18px_rgba(28,138,66,0.45)]"
-                  : "cursor-pointer border-black/10"
+                front ? "border-[#1C8A42]/60 shadow-[0_18px_40px_-18px_rgba(28,138,66,0.45)]" : "cursor-pointer border-black/10"
               } ${parked ? "pointer-events-none" : ""}`}
             >
               {!isCustom && pkg?.badge && (
-                <span className="absolute -top-3 right-5 rounded-full bg-[#4FCB73] px-3 py-1 text-[12px] font-bold text-[#0B3D1F]">
+                <span className="absolute -top-3 right-6 rounded-full bg-[#4FCB73] px-3 py-1 text-[13px] font-bold text-[#0B3D1F]">
                   {t.calculator.packages.best}
                 </span>
               )}
 
               <div className={front ? "" : "pointer-events-none"}>
-                <p className="text-[28px] font-bold text-[#10231A]">
-                  {isCustom ? t.calculator.cart.customTitle : copy!.title}
-                </p>
+                <p className="text-[30px] font-bold leading-none text-[#10231A]">{title}</p>
+
+                <HourMeter hours={contents.hours} animate={front} label={`${s.hoursWord[pluralForm(contents.hours)]} ${s.driving}`} />
 
                 {isCustom ? (
                   <CustomChecklist contents={customContents} />
                 ) : (
-                  <>
-                    <p className="mt-3 text-[17px] leading-snug text-[#10231A]/65">{copy!.desc}</p>
-                    <p className="mt-3 text-[17px] font-medium text-[#10231A]/50">{pkg!.hours} ч.</p>
-                  </>
+                  <ul className="mt-5 flex flex-col gap-2.5">
+                    <Feature on={contents.theory}>{s.theoryFull}</Feature>
+                    <Feature on>{`${contents.hours} ${s.hoursWord[pluralForm(contents.hours)]} ${s.driving}`}</Feature>
+                    <Feature on={contents.pdd}>{s.pdd}</Feature>
+                    <Feature on={contents.med073}>{s.med073}</Feature>
+                    <Feature on>{s.autodrom}</Feature>
+                  </ul>
                 )}
 
                 <div className="mt-5 border-t border-black/[0.07] pt-5">
-                  <PriceTag
-                    price={price}
-                    discountedPrice={discounted}
-                    payToday={cart.payToday}
-                    currency={currency}
-                    size="lg"
-                  />
+                  <PriceTag price={price} discountedPrice={discounted} payToday={cart.payToday} currency={currency} size="lg" />
                   <AnimatePresence mode="wait" initial={false}>
                     <motion.p
                       key={monthly}
@@ -118,11 +117,16 @@ export function Roulette() {
                       animate={{ opacity: 1, y: 0 }}
                       exit={{ opacity: 0, y: -4 }}
                       transition={{ duration: 0.2 }}
-                      className="mt-2 text-[17px] font-medium text-[#10231A]/65"
+                      className="mt-1.5 text-[17px] font-medium text-[#10231A]/65"
                     >
-                      {t.calculator.cart.perMonth.replace("{amount}", monthly.toLocaleString("ru-RU"))}
+                      {s.perMonth.replace("{amount}", monthly.toLocaleString("ru-RU"))}
                     </motion.p>
                   </AnimatePresence>
+                  {save > 0 && (
+                    <p className="mt-2 inline-flex rounded-lg bg-[#4FCB73]/12 px-2.5 py-1 text-[14px] font-semibold text-[#1C8A42]">
+                      {s.separately.replace("{amount}", separately.toLocaleString("ru-RU")).replace("{save}", save.toLocaleString("ru-RU"))}
+                    </p>
+                  )}
                 </div>
               </div>
             </motion.div>
@@ -130,7 +134,7 @@ export function Roulette() {
         })}
       </div>
 
-      <div className="mt-2 flex items-center gap-5">
+      <div className="mt-1 flex items-center gap-5">
         <StepButton label="prev" onClick={() => step(-1)}>
           <ChevronLeft size={22} />
         </StepButton>
@@ -141,9 +145,7 @@ export function Roulette() {
               type="button"
               aria-label={id}
               onClick={() => select(id)}
-              className={`h-2.5 rounded-full transition-all duration-300 ${
-                i === activeIndex ? "w-7 bg-[#4FCB73]" : "w-2.5 bg-black/15"
-              }`}
+              className={`h-2.5 rounded-full transition-all duration-300 ${i === activeIndex ? "w-7 bg-[#4FCB73]" : "w-2.5 bg-black/15"}`}
             />
           ))}
         </div>
@@ -152,6 +154,62 @@ export function Roulette() {
         </StepButton>
       </div>
     </div>
+  );
+}
+
+/**
+ * The eye-catcher: a big hour count plus one block per hour, so a bigger package
+ * visibly "fills up" more. Blocks fill in one by one when the card comes to the front.
+ */
+function HourMeter({ hours, animate, label }: { hours: number; animate: boolean; label: string }) {
+  const slots = Math.max(HOUR_SCALE, hours);
+  return (
+    <div className="mt-5 rounded-2xl bg-gradient-to-br from-[#4FCB73]/15 to-[#4FCB73]/5 px-5 py-4">
+      <div className="flex items-baseline gap-2">
+        <AnimatePresence mode="popLayout" initial={false}>
+          <motion.span
+            key={hours}
+            initial={{ opacity: 0, y: 10, scale: 0.9 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ type: "spring", stiffness: 320, damping: 24 }}
+            className="text-[64px] font-extrabold leading-none tracking-tight text-[#1C8A42]"
+          >
+            {hours}
+          </motion.span>
+        </AnimatePresence>
+        <span className="text-[20px] font-semibold text-[#10231A]/70">{label}</span>
+      </div>
+      <div className="mt-3 flex gap-1.5">
+        {Array.from({ length: slots }, (_, i) => {
+          const filled = i < hours;
+          return (
+            <motion.span
+              key={i}
+              initial={false}
+              animate={{
+                backgroundColor: filled ? "#1C8A42" : "rgba(16,35,26,0.10)",
+                scaleY: filled && animate ? [0.4, 1] : 1,
+              }}
+              transition={{ delay: animate && filled ? i * 0.06 : 0, duration: 0.3 }}
+              className="h-3 flex-1 origin-bottom rounded-full"
+            />
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/** Included items get a green check; missing ones are faded and struck through. */
+function Feature({ on, children }: { on: boolean; children: React.ReactNode }) {
+  return (
+    <li className={`flex items-center gap-3 text-[18px] leading-snug ${on ? "text-[#10231A]/85" : "text-[#10231A]/30 line-through"}`}>
+      <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${on ? "bg-[#4FCB73] text-white" : "bg-black/[0.06] text-[#10231A]/35"}`}>
+        {on ? <Check size={15} strokeWidth={3} /> : <Minus size={14} strokeWidth={3} />}
+      </span>
+      {children}
+    </li>
   );
 }
 
@@ -164,9 +222,9 @@ function CustomChecklist({ contents }: { contents: CartContents }) {
 
   return (
     <div className="mt-4 flex flex-col gap-2">
-      <Check checked={contents.theory} onChange={(v) => update({ theory: v })} label={s.theory} />
-      <Check checked={contents.med073} onChange={(v) => update({ med073: v })} label={s.med073} />
-      <Check checked={contents.pdd} onChange={(v) => update({ pdd: v })} label={s.pdd} />
+      <Check2 checked={contents.theory} onChange={(v) => update({ theory: v })} label={s.theoryFull} />
+      <Check2 checked={contents.pdd} onChange={(v) => update({ pdd: v })} label={s.pdd} />
+      <Check2 checked={contents.med073} onChange={(v) => update({ med073: v })} label={s.med073} />
 
       <div className="flex items-center justify-between rounded-xl border border-black/[0.06] bg-[#F6F8F7] px-4 py-2">
         <span className="text-[17px] text-[#10231A]/85">{s.hours}</span>
@@ -180,15 +238,10 @@ function CustomChecklist({ contents }: { contents: CartContents }) {
   );
 }
 
-function Check({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+function Check2({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
   return (
     <label className="flex cursor-pointer items-center gap-3 rounded-xl border border-black/[0.06] bg-[#F6F8F7] px-4 py-2.5 text-[17px] text-[#10231A]/85">
-      <input
-        type="checkbox"
-        checked={checked}
-        onChange={(e) => onChange(e.target.checked)}
-        className="h-5 w-5 accent-[#1C8A42]"
-      />
+      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="h-5 w-5 accent-[#1C8A42]" />
       {label}
     </label>
   );
