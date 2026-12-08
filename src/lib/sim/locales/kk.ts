@@ -137,6 +137,8 @@ export const kk = {
     },
 
     cart: {
+      sameAsPackage: "Бұл жиынтық — «{name}» пакеті. Соны таңдаған дұрыс",
+      choose: "«{name}» таңдау",
       theoryFull: "Толық теория курсы + сертификат",
       autodrom: "Автодромға тегін кіру",
       driving: "жүргізу",

@@ -134,6 +134,8 @@ export const ru = {
     },
 
     cart: {
+      sameAsPackage: "Такой набор — это пакет «{name}». Лучше выбрать его",
+      choose: "Выбрать «{name}»",
       theoryFull: "Полный курс теории + сертификат",
       autodrom: "Бесплатный вход на автодром",
       driving: "вождения",

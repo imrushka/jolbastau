@@ -5,7 +5,7 @@ import { Check, ChevronLeft, ChevronRight, Minus } from "lucide-react";
 import { useSimDispatch, useSimState } from "../../state/sim-context";
 import { useSimLang } from "../../state/use-sim-lang";
 import { SIM_CONFIG } from "@/lib/sim/config";
-import { applyDiscount, computePrice, monthlyPayment, pluralForm, separateTotal } from "@/lib/sim/pricing";
+import { applyDiscount, computePrice, monthlyPayment, pluralForm } from "@/lib/sim/pricing";
 import { CUSTOM_SLOT } from "@/lib/sim/reducer";
 import { PriceTag } from "./PriceTag";
 import type { CartContents } from "@/lib/sim/types";
@@ -44,7 +44,7 @@ export function Roulette() {
   return (
     <div className="flex w-full flex-col items-center">
       <div
-        className="relative h-[680px] w-full overflow-hidden"
+        className="relative h-[730px] w-full overflow-hidden"
         style={{
           maskImage: "linear-gradient(to right, transparent, black 12%, black 88%, transparent)",
           WebkitMaskImage: "linear-gradient(to right, transparent, black 12%, black 88%, transparent)",
@@ -64,8 +64,6 @@ export function Roulette() {
           const discounted = isCustom ? customResult.totalWithDiscount : applyDiscount(pkg!.price, SIM_CONFIG);
           const shown = cart.payToday ? discounted : price;
           const monthly = monthlyPayment(shown, SIM_CONFIG);
-          const separately = separateTotal(contents, SIM_CONFIG);
-          const save = separately - shown;
           const title = isCustom ? s.customTitle : t.calculator.packages.theory[id as keyof typeof t.calculator.packages.theory].title;
 
           return (
@@ -97,7 +95,10 @@ export function Roulette() {
                 <HourMeter hours={contents.hours} animate={front} label={`${s.hoursWord[pluralForm(contents.hours)]} ${s.driving}`} />
 
                 {isCustom ? (
-                  <CustomChecklist contents={customContents} />
+                  <>
+                    <CustomChecklist contents={customContents} />
+                    {front && <SameAsPackage contents={customContents} onChoose={select} />}
+                  </>
                 ) : (
                   <ul className="mt-5 flex flex-col gap-2.5">
                     <Feature on={contents.theory}>{s.theoryFull}</Feature>
@@ -122,11 +123,6 @@ export function Roulette() {
                       {s.perMonth.replace("{amount}", monthly.toLocaleString("ru-RU"))}
                     </motion.p>
                   </AnimatePresence>
-                  {save > 0 && (
-                    <p className="mt-2 inline-flex rounded-lg bg-[#4FCB73]/12 px-2.5 py-1 text-[14px] font-semibold text-[#1C8A42]">
-                      {s.separately.replace("{amount}", separately.toLocaleString("ru-RU")).replace("{save}", save.toLocaleString("ru-RU"))}
-                    </p>
-                  )}
                 </div>
               </div>
             </motion.div>
@@ -210,6 +206,37 @@ function Feature({ on, children }: { on: boolean; children: React.ReactNode }) {
       </span>
       {children}
     </li>
+  );
+}
+
+/** When the custom set is exactly a ready package, point the customer to that package. */
+function SameAsPackage({ contents, onChoose }: { contents: CartContents; onChoose: (id: string) => void }) {
+  const { t } = useSimLang();
+  const s = t.calculator.cart;
+  const match = SIM_CONFIG.theoryPackages.find(
+    (p) =>
+      p.hours === contents.hours &&
+      p.includes.includes("theory") === contents.theory &&
+      p.includes.includes("pdd") === contents.pdd &&
+      p.includes.includes("med073") === contents.med073,
+  );
+  if (!match) return null;
+  const name = t.calculator.packages.theory[match.id as keyof typeof t.calculator.packages.theory].title;
+  return (
+    <motion.div
+      initial={{ opacity: 0, y: 6 }}
+      animate={{ opacity: 1, y: 0 }}
+      className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-[#F0B429]/40 bg-[#F0B429]/12 px-4 py-2.5"
+    >
+      <span className="text-[15px] font-medium leading-snug text-[#7a5208]">{s.sameAsPackage.replace("{name}", name)}</span>
+      <button
+        type="button"
+        onClick={() => onChoose(match.id)}
+        className="shrink-0 rounded-lg bg-[#F0B429] px-3 py-1.5 text-[14px] font-bold text-[#3d2a00] hover:brightness-95"
+      >
+        {s.choose.replace("{name}", name)}
+      </button>
+    </motion.div>
   );
 }
 

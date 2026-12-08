@@ -4,10 +4,7 @@ import { useState } from "react";
 import { motion } from "framer-motion";
 import { FileCheck2, GraduationCap, Car, IdCard, Flag, ListChecks, Stethoscope } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
-import { useSimState } from "../state/sim-context";
 import { useSimLang } from "../state/use-sim-lang";
-import { computePrice, lessonsPerWeek } from "@/lib/sim/pricing";
-import { SIM_CONFIG } from "@/lib/sim/config";
 import { text, layout } from "../styles";
 
 const POINTS: { id: string; icon: LucideIcon; morph?: boolean }[] = [
@@ -41,13 +38,10 @@ const BARS: { id: BarId; from: number; to: number; icon: LucideIcon }[] = [
 const LABEL_COL = "w-[300px] shrink-0";
 
 export function Screen3Timeline() {
-  const { cart } = useSimState();
   const { t } = useSimLang();
   const s = t.calculator.timeline;
   const [hovered, setHovered] = useState<BarId | null>(null);
 
-  const result = computePrice(cart, SIM_CONFIG);
-  const { perWeek, everyNWeeks } = lessonsPerWeek(result.actualHours, SIM_CONFIG);
   const pointLabel: Record<string, string> = {
     start: s.start,
     month1: s.month1,
@@ -176,15 +170,6 @@ export function Screen3Timeline() {
           })}
         </div>
 
-        <p className="mt-6 text-center text-[18px] text-[#10231A]/60">
-          {cart.hours > 0
-            ? perWeek > 0
-              ? s.perWeek(perWeek)
-              : everyNWeeks
-                ? s.everyNWeeks(everyNWeeks)
-                : ""
-            : s.noHours}
-        </p>
       </div>
     </div>
   );

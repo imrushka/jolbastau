@@ -86,7 +86,7 @@ export function JourneyTimeline({ steps }: JourneyTimelineProps) {
           transition={{ duration: 0.25 }}
           className="relative mt-6 flex min-h-0 flex-1 gap-8 overflow-hidden rounded-[24px] border border-black/[0.08] bg-[#F6F8F7] p-7"
         >
-          <div className="flex w-[38%] shrink-0 flex-col gap-4">
+          <div className={`flex shrink-0 flex-col gap-4 ${COLUMN_WIDTH[activeId] ?? "w-[38%]"}`}>
             {activeId === "practiceExam" ? (
               <RouteMaps title={t.common.routeSchema} hint={t.common.tapToZoom} images={SIM_CONFIG.images.practiceRoutes} />
             ) : (
@@ -110,27 +110,18 @@ export function JourneyTimeline({ steps }: JourneyTimelineProps) {
               ))}
             </ul>
 
-            {activeId === "practiceExam" && (
-              <div className="mt-6">
-                <div className="grid grid-cols-2 gap-2">
-                  {SIM_CONFIG.exam.exerciseIds.map((id) => (
-                    <div
-                      key={id}
-                      className="flex items-center gap-2 rounded-lg border border-black/[0.06] bg-white px-3 py-2 text-[15px] text-[#10231A]/80"
-                    >
-                      <span className="h-1.5 w-1.5 rounded-full bg-[#1C8A42]" />
-                      {t.exercises[id as keyof typeof t.exercises]}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
         </motion.div>
       </AnimatePresence>
     </div>
   );
 }
+
+/** The image column is wider where the picture needs it. */
+const COLUMN_WIDTH: Partial<Record<JourneyStepId, string>> = {
+  practiceExam: "w-[62%]",
+  license: "w-[46%]",
+};
 
 /** Steps that show a document photo instead of a video. */
 const STEP_IMAGES: Partial<Record<JourneyStepId, StepImage>> = {
@@ -139,7 +130,7 @@ const STEP_IMAGES: Partial<Record<JourneyStepId, StepImage>> = {
   pdd: { src: SIM_CONFIG.images.pdd },
   theoryExam: { src: SIM_CONFIG.images.theoryExam },
   // Portrait photo: crop to a square around the face and the licence cards.
-  license: { src: SIM_CONFIG.images.license, crop: "object-cover object-[center_32%] aspect-square" },
+  license: { src: SIM_CONFIG.images.license, crop: "h-[600px] max-h-none object-cover object-[center_30%]" },
 };
 
 type StepImage = { src: string; crop?: string };
