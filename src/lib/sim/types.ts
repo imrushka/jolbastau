@@ -88,7 +88,7 @@ export interface SimConfig {
     "certificate" | "med073" | "pdd" | "theoryExam" | "practiceExam" | "license",
     string
   >;
-  images: { routeSchema: string };
+  images: { practiceRoutes: string[]; certificate: string; med073: string; pdd: string; theoryExam: string; license: string };
 }
 
 export type CartInput = CartContents;

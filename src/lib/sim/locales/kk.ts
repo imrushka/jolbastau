@@ -11,6 +11,7 @@ export const kk = {
     videoComingSoon: "Видео жақында",
     imageComingSoon: "Сурет жақында",
     routeSchema: "Маршрут сызбасы",
+    tapToZoom: "Үлкейту үшін сызбаны басыңыз",
     currency: "₸",
     langRu: "RU",
     langKk: "ҚАЗ",

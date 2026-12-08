@@ -7,6 +7,7 @@ export const ru = {
     videoComingSoon: "Видео скоро",
     imageComingSoon: "Изображение скоро",
     routeSchema: "Схема маршрута",
+    tapToZoom: "Нажмите на схему, чтобы увеличить",
     currency: "₸",
     langRu: "RU",
     langKk: "ҚАЗ",

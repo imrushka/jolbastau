@@ -50,6 +50,17 @@ export const SIM_CONFIG: SimConfig = {
     license: "/sim/videos/license.mp4",
   },
   images: {
-    routeSchema: "/sim/images/route-schema.png",
+    // Driving-ground route maps, shown on the "Практический экзамен" step (tap to enlarge).
+    practiceRoutes: ["/sim/images/route-1.jpg", "/sim/images/route-2.jpg"],
+    // Shown instead of a video on the "Свидетельство" step.
+    certificate: "/sim/images/certificate.jpg",
+    // Shown instead of a video on the "Справка 073У" step (until the file exists, the video button stays).
+    med073: "/sim/images/med073.jpg",
+    // Shown instead of a video on the "Тесты ПДД" step.
+    pdd: "/sim/images/pdd.jpg",
+    // Shown instead of a video on the "Теоретический экзамен" step.
+    theoryExam: "/sim/images/theory-exam.jpg",
+    // Shown instead of a video on the "Получение прав" step (portrait, cropped to a square).
+    license: "/sim/images/license.jpg",
   },
 };
