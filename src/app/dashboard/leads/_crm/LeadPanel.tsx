@@ -34,6 +34,7 @@ export function LeadPanel({ leadId, onClose, onOpenLead, onGone }: { leadId: str
   const [older, setOlder] = useState<MessageDTO[]>([]);
   const [hasMore, setHasMore] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [archive, setArchive] = useState(false);
   const [pending, setPending] = useState<MessageDTO[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [previews] = useState(() => new Map<string, string>());
@@ -170,7 +171,7 @@ export function LeadPanel({ leadId, onClose, onOpenLead, onGone }: { leadId: str
     <div className="flex h-full min-h-0 bg-white">
       <Info key={data.lead.id} data={data} meta={meta} patch={patch} act={act} onOpenLead={onOpenLead} onClose={onClose} onGone={onGone} error={error} />
       <div className="flex min-w-0 flex-1 flex-col border-l border-gray-200">
-        <Feed chatKey={leadId} messages={messages} events={data.events} hasMore={hasMore} loadingMore={loadingMore} onLoadMore={loadMore} onRetry={retry} previews={previews} />
+        <Feed chatKey={leadId} messages={messages} events={data.events} hasMore={hasMore} loadingMore={loadingMore} onLoadMore={loadMore} onRetry={retry} previews={previews} onOpenArchive={data.connected ? () => setArchive(true) : undefined} />
         <Composer
           key={data.contact.id}
           draftKey={data.contact.id}
@@ -186,6 +187,43 @@ export function LeadPanel({ leadId, onClose, onOpenLead, onGone }: { leadId: str
           onNote={(text) => api(`/api/crm/leads/${leadId}/notes`, { body: { text } }).then(() => refetch())}
           onTask={(text, dueAt) => api(`/api/crm/leads/${leadId}/tasks`, { body: { text, dueAt: dueAt.toISOString() } }).then(() => refetch())}
         />
+      </div>
+      {archive && <WazzupWindow contactId={data.contact.id} name={data.contact.name} onClose={() => setArchive(false)} />}
+    </div>
+  );
+}
+
+/** Wazzup's own chat window for this client: shows the conversation from before this CRM was connected. */
+function WazzupWindow({ contactId, name, onClose }: { contactId: string; name: string; onClose: () => void }) {
+  const [state, setState] = useState<{ url?: string; error?: string }>({});
+  useEffect(() => {
+    let alive = true;
+    api<{ url: string }>(`/api/crm/chats/${contactId}/wazzup`, { method: "POST" })
+      .then((r) => { if (alive) setState({ url: r.url }); })
+      .catch((e: Error) => { if (alive) setState({ error: e.message }); });
+    return () => { alive = false; };
+  }, [contactId]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-4" role="dialog" aria-modal="true">
+      <button type="button" aria-label="Закрыть" className="absolute inset-0 cursor-default bg-gray-900/50" onClick={onClose} />
+      <div className="relative flex h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+        <div className="flex items-center justify-between border-b border-gray-200 px-4 py-2.5">
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold">Переписка в Wazzup · {name}</p>
+            <p className="text-xs text-gray-500">Здесь видно всё, что было до переезда. Отвечайте клиенту в основном окне сделки.</p>
+          </div>
+          <button type="button" onClick={onClose} aria-label="Закрыть" className="rounded-lg p-1.5 text-gray-500 hover:bg-gray-100 hover:text-gray-900"><X size={18} /></button>
+        </div>
+        {state.url ? (
+          <iframe src={state.url} title="Переписка в Wazzup" allow="microphone *; clipboard-write *" className="min-h-0 w-full flex-1 border-0" />
+        ) : (
+          <p className={`m-auto px-6 text-center text-sm ${state.error ? "text-red-600" : "text-gray-400"}`}>{state.error ?? "Открываем переписку…"}</p>
+        )}
       </div>
     </div>
   );

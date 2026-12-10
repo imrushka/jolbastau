@@ -414,6 +414,9 @@ model Contact {
   /// Last message from the client: WhatsApp Business only allows free-form replies for 24 h after it.
   lastInboundAt     DateTime?
 
+  /// Id in amoCRM for imported records; lets the import be re-run without duplicates.
+  amoId Int? @unique
+
   leads    Lead[]
   messages Message[]
 
@@ -447,6 +450,8 @@ model Lead {
   activityAt     DateTime  @default(now())
   createdAt      DateTime  @default(now())
 
+  amoId Int? @unique
+
   events LeadEvent[]
   tasks  LeadTask[]
 
@@ -465,6 +470,7 @@ model LeadEvent {
   text      String
   authorId  String?
   author    User?    @relation("LeadEventAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  amoId     Int?     @unique
   createdAt DateTime @default(now())
 
   @@index([leadId, createdAt])
@@ -481,6 +487,7 @@ model LeadTask {
   result     String?
   assigneeId String?
   assignee   User?     @relation("LeadTaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  amoId      Int?      @unique
   createdAt  DateTime  @default(now())
 
   @@index([leadId])
@@ -530,6 +537,8 @@ model Message {
   lockedUntil   DateTime?
   /// First attempt that may or may not have reached Wazzup (timeout / 5xx).
   ambiguousAt   DateTime?
+
+  amoId String? @unique
 
   /// When the message was sent/received; chat order.
   sentAt    DateTime @default(now())

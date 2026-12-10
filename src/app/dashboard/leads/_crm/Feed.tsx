@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AlertCircle, Check, CheckCheck, Clock, FileText, ListTodo, Paperclip, Send, StickyNote } from "lucide-react";
+import { AlertCircle, Check, CheckCheck, History, Clock, FileText, ListTodo, Paperclip, Send, StickyNote } from "lucide-react";
 import type { LeadEventDTO, MessageDTO } from "@/lib/crm/dto";
 import { dayKey, fmtDay, fmtTime } from "./client";
 
@@ -19,6 +19,7 @@ export function Feed({
   onLoadMore,
   onRetry,
   previews,
+  onOpenArchive,
 }: {
   /** Changes when another chat is opened: the view jumps to its end. */
   chatKey: string;
@@ -30,6 +31,8 @@ export function Feed({
   onRetry: (id: string) => void;
   /** Local previews of files still being sent. */
   previews: Map<string, string>;
+  /** Opens Wazzup's own copy of the conversation (what was written before this CRM was connected). */
+  onOpenArchive?: () => void;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
@@ -80,6 +83,13 @@ export function Feed({
         <div className="mb-3 flex justify-center">
           <button type="button" onClick={onLoadMore} disabled={loadingMore} className="rounded-full bg-white px-3 py-1 text-xs font-medium text-gray-600 shadow-sm hover:text-gray-900 disabled:opacity-50">
             {loadingMore ? "Загрузка…" : "Показать более ранние"}
+          </button>
+        </div>
+      )}
+      {!hasMore && onOpenArchive && (
+        <div className="mb-3 flex justify-center">
+          <button type="button" onClick={onOpenArchive} className="flex items-center gap-1.5 rounded-full bg-white px-3 py-1 text-xs font-medium text-gray-600 shadow-sm hover:text-gray-900">
+            <History size={13} /> Более ранняя переписка в Wazzup
           </button>
         </div>
       )}

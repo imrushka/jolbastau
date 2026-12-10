@@ -41,6 +41,22 @@ export const setWebhooks = (apiKey: string, webhooksUri: string) =>
 
 export const upsertUsers = (apiKey: string, users: { id: string; name: string }[]) => call<unknown>(apiKey, "POST", "/v3/users", users);
 
+/**
+ * Link to Wazzup's own chat window for one client. Wazzup keeps its copy of the whole conversation,
+ * including everything written before this CRM was connected, which no API hands over as data.
+ */
+export async function chatWindowUrl(apiKey: string, user: { id: string; name: string }, chat: { chatType: string; chatId: string; name: string; channelId?: string | null }): Promise<string> {
+  const target = { chatType: chat.chatType, chatId: chat.chatId };
+  const res = await call<{ url?: string; error?: { code?: string } }>(apiKey, "POST", "/v3/iframe", {
+    user,
+    scope: "card",
+    filter: [{ ...target, name: chat.name }],
+    activeChat: chat.channelId ? { channelId: chat.channelId, ...target } : target,
+  });
+  if (!res?.url) throw new WazzupError(502, res?.error?.code ?? "NO_URL", "Wazzup не выдал ссылку на окно переписки");
+  return res.url;
+}
+
 export interface OutgoingMessage {
   channelId: string;
   chatType: string;
