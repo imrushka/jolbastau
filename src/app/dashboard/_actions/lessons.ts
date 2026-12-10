@@ -8,6 +8,7 @@ import { assertBookable, bookTrial, scheduleTx } from "@/lib/lms/booking";
 import { getBalance } from "@/lib/lms/queries";
 import { TRIAL_MINUTES } from "@/lib/lms/schedule";
 import { fmtDateTime, parseLocal } from "@/lib/lms/time";
+import { leadProgress } from "@/lib/crm/automation";
 import { date, formAction, int, opt, req, str, time, UserError } from "./util";
 
 function slotFrom(fd: FormData, durationMin: number) {
@@ -42,7 +43,7 @@ export const createDrivingLesson = formAction(async (fd) => {
 export const createTrial = formAction(async (fd) => {
   const viewer = await requireRole("ADMIN", "BRANCH_MANAGER", "SALES");
   const branchId = viewer.role === "BRANCH_MANAGER" ? viewer.branchId! : req(fd, "branchId", "Филиал");
-  await bookTrial({
+  const trial = await bookTrial({
     branchId,
     startsAt: parseLocal(date(fd, "date", "Дата"), time(fd, "time", "Время")),
     teacherId: opt(fd, "teacherId"),
@@ -50,6 +51,8 @@ export const createTrial = formAction(async (fd) => {
     newStudent: { name: str(fd, "newName"), phone: opt(fd, "newPhone") },
     notes: opt(fd, "notes"),
   });
+  const booked = await prisma.attendance.findFirst({ where: { lessonId: trial.id }, select: { studentId: true } });
+  if (booked) await leadProgress(booked.studentId, { kind: "trialBooked", when: fmtDateTime(trial.startsAt) }, viewer.id);
   refresh();
   return { message: "Пробное занятие записано" };
 });
@@ -166,6 +169,12 @@ export const submitCard = formAction(async (fd) => {
       });
     }
   });
+  if (lesson.type === "TRIAL" && !lesson.cardSubmittedAt) {
+    for (const m of marks) {
+      const studentId = lesson.attendances.find((a) => a.id === m.id)?.studentId;
+      if (studentId) await leadProgress(studentId, { kind: m.status === "PRESENT" ? "trialDone" : "trialMissed" }, viewer.id);
+    }
+  }
   refresh();
   return { message: missing.length ? `Карточка сдана. Менеджеру филиала отправлено задач: ${missing.length}` : "Карточка сдана" };
 });

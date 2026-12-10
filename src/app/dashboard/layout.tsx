@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { signOut } from "@/auth";
 import { canSee, getViewer, ROLE_LABEL, type Section } from "@/lib/lms/access";
 import { prisma } from "@/lib/prisma";
+import { Main } from "./_ui/main";
 import { Nav, type NavItem } from "./_ui/nav";
 
 const inter = Inter({ subsets: ["latin", "cyrillic"], display: "swap" });
@@ -11,6 +12,7 @@ export const metadata = { title: "Панель", robots: { index: false, follow:
 
 const NAV: { key: Section; href: string; label: string }[] = [
   { key: "dashboard", href: "/dashboard", label: "Дашборд" },
+  { key: "leads", href: "/dashboard/leads", label: "Лиды" },
   { key: "sales", href: "/dashboard/sales", label: "Продажи" },
   { key: "schedule", href: "/dashboard/schedule", label: "Расписание" },
   { key: "groups", href: "/dashboard/groups", label: "Группы" },
@@ -59,7 +61,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
             <Nav items={items} horizontal />
           </div>
         </div>
-        <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-6 md:px-8 md:py-8">{children}</main>
+        <Main>{children}</Main>
       </div>
     </div>
   );

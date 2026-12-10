@@ -1,0 +1,86 @@
+// Thin client for the Wazzup API v3 (https://wazzup24.ru/help/api-ru/).
+import type { SendOutcome } from "./rules";
+
+const BASE = () => (process.env.WAZZUP_API_URL ?? "https://api.wazzup24.com").replace(/\/+$/, "");
+
+export class WazzupError extends Error {
+  constructor(public status: number, public code: string, message: string) {
+    super(message);
+  }
+}
+
+async function call<T>(apiKey: string, method: string, path: string, body?: unknown): Promise<T> {
+  const res = await fetch(`${BASE()}${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${apiKey}`, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(20_000),
+  });
+  const text = await res.text();
+  let json: unknown = null;
+  try { json = text ? JSON.parse(text) : null; } catch { /* e.g. the literal "ok" */ }
+  if (!res.ok) {
+    const j = (json ?? {}) as { error?: string; description?: string };
+    throw new WazzupError(res.status, j.error ?? `HTTP_${res.status}`, j.description ?? (text.slice(0, 200) || `HTTP ${res.status}`));
+  }
+  return json as T;
+}
+
+export interface WazzupChannel { channelId: string; transport: string; plainId: string; state: string }
+
+export const listChannels = (apiKey: string) => call<WazzupChannel[]>(apiKey, "GET", "/v3/channels");
+
+export const getWebhooks = (apiKey: string) => call<{ webhooksUri?: string }>(apiKey, "GET", "/v3/webhooks");
+
+/** Wazzup immediately POSTs {test:true} to the address and requires a 200. */
+export const setWebhooks = (apiKey: string, webhooksUri: string) =>
+  call<unknown>(apiKey, "PATCH", "/v3/webhooks", {
+    webhooksUri,
+    subscriptions: { messagesAndStatuses: true, contactsAndDealsCreation: false, channelsUpdates: true, templateStatus: false },
+  });
+
+export const upsertUsers = (apiKey: string, users: { id: string; name: string }[]) => call<unknown>(apiKey, "POST", "/v3/users", users);
+
+export interface OutgoingMessage {
+  channelId: string;
+  chatType: string;
+  chatId: string;
+  /** Our message id: Wazzup refuses a second message with the same id for 60 s. */
+  crmMessageId: string;
+  text?: string;
+  contentUri?: string;
+}
+
+const NOT_SENT_CODES = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT", "ENETUNREACH", "EHOSTUNREACH"]);
+
+/**
+ * Sends one message and classifies the result, never throws:
+ * ok / rejected by Wazzup / certainly not sent / unknown (timeout, 5xx).
+ */
+export async function sendMessage(apiKey: string, m: OutgoingMessage): Promise<SendOutcome> {
+  let res: Response;
+  try {
+    res = await fetch(`${BASE()}/v3/message`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      body: JSON.stringify(m),
+      signal: AbortSignal.timeout(15_000),
+    });
+  } catch (e) {
+    const code = String((e as { cause?: { code?: string } })?.cause?.code ?? "");
+    if (NOT_SENT_CODES.has(code)) return { kind: "notSent", reason: "Нет связи с Wazzup" };
+    return { kind: "unknown", reason: "Wazzup не ответил вовремя" };
+  }
+  const text = await res.text().catch(() => "");
+  let json: { messageId?: string; error?: string; description?: string } = {};
+  try { json = text ? JSON.parse(text) : {}; } catch { /* keep {} */ }
+
+  if (res.ok) return { kind: "ok", wazzupId: json.messageId ?? null };
+  const code = (json.error ?? "").toString();
+  // The same crmMessageId again: our earlier attempt did get through.
+  if (/repeated_?crm_?message_?id/i.test(code)) return { kind: "ok", wazzupId: null };
+  if (res.status === 429) return { kind: "notSent", reason: "Wazzup просит подождать (слишком много запросов)" };
+  if (res.status >= 500) return { kind: "unknown", reason: `Ошибка на стороне Wazzup (${res.status})` };
+  if (res.status === 401) return { kind: "rejected", code: "UNAUTHORIZED", description: "Wazzup не принял API-ключ — проверьте настройки" };
+  return { kind: "rejected", code: code || `HTTP_${res.status}`, description: json.description ?? "" };
+}

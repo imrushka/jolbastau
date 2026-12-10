@@ -39,6 +39,11 @@ model User {
   refunds Refund[] @relation("RefundAuthor")
   cards   Lesson[] @relation("CardSubmitter")
   tasks   Task[]   @relation("TaskAuthor")
+
+  leads        Lead[]      @relation("LeadResponsible")
+  leadEvents   LeadEvent[] @relation("LeadEventAuthor")
+  leadTasks    LeadTask[]  @relation("LeadTaskAssignee")
+  crmMessages  Message[]   @relation("MessageAuthor")
 }
 
 model Account {
@@ -167,6 +172,7 @@ model Student {
   attendances Attendance[]
   sales       Sale[]
   refunds     Refund[]
+  contact     Contact?
 
   createdAt DateTime @default(now())
 }
@@ -354,4 +360,207 @@ model Task {
   completedAt DateTime?
 
   @@index([branchId, status])
+}
+
+// ─── CRM: leads funnel + WhatsApp chat (via Wazzup) ─────────────────────────
+// Search uses pg_trgm GIN indexes created by hand in the `crm` migration
+// (Contact name/phone/chatId, Lead name, Message text). Prisma does not know about
+// them: if a later `migrate dev` proposes DROP INDEX "*_trgm", delete that line.
+
+enum StageKind {
+  INBOX // «Неразобранное»: new chats nobody has accepted yet
+  OPEN
+  WON
+  LOST
+}
+
+model LeadStage {
+  id       String    @id @default(cuid())
+  name     String
+  color    String    @default("#99ccff")
+  position Int
+  kind     StageKind @default(OPEN)
+  leads    Lead[]
+}
+
+model LossReason {
+  id       String  @id @default(cuid())
+  name     String
+  position Int     @default(0)
+  archived Boolean @default(false)
+  leads    Lead[]
+}
+
+/// A person we talk to. One contact = one messenger chat.
+model Contact {
+  id        String  @id @default(cuid())
+  name      String
+  /// Digits only, international format (77071234567).
+  phone     String?
+  chatType  String  @default("whatsapp")
+  /// Wazzup chat id; for WhatsApp it is the phone in digits.
+  chatId    String
+  avatarUrl String?
+
+  studentId String?  @unique
+  student   Student? @relation(fields: [studentId], references: [id], onDelete: SetNull)
+
+  /// Denormalised chat summary, so chat lists never touch the messages table.
+  lastMessageAt     DateTime?
+  lastMessageText   String?
+  lastMessageOut    Boolean        @default(false)
+  lastMessageStatus MessageStatus?
+  unread            Int            @default(0)
+  /// Last message from the client: WhatsApp Business only allows free-form replies for 24 h after it.
+  lastInboundAt     DateTime?
+
+  leads    Lead[]
+  messages Message[]
+
+  createdAt DateTime @default(now())
+
+  @@unique([chatType, chatId])
+  @@index([lastMessageAt(sort: Desc)])
+}
+
+model Lead {
+  id     String @id @default(cuid())
+  /// Human-friendly number shown as #123.
+  number Int    @unique @default(autoincrement())
+  name   String
+  /// Tenge.
+  budget Int    @default(0)
+  tags   String[] @default([])
+
+  stageId       String
+  stage         LeadStage   @relation(fields: [stageId], references: [id], onDelete: Restrict)
+  contactId     String
+  contact       Contact     @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  responsibleId String?
+  responsible   User?       @relation("LeadResponsible", fields: [responsibleId], references: [id], onDelete: SetNull)
+  lossReasonId  String?
+  lossReason    LossReason? @relation(fields: [lossReasonId], references: [id], onDelete: SetNull)
+
+  closedAt       DateTime?
+  stageChangedAt DateTime  @default(now())
+  /// Last message or change; the board sorts by it.
+  activityAt     DateTime  @default(now())
+  createdAt      DateTime  @default(now())
+
+  events LeadEvent[]
+  tasks  LeadTask[]
+
+  @@index([stageId, activityAt(sort: Desc)])
+  @@index([contactId])
+  @@index([responsibleId])
+}
+
+/// Lead history: notes and system events (created, stage moved, …).
+model LeadEvent {
+  id        String   @id @default(cuid())
+  leadId    String
+  lead      Lead     @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  /// NOTE | CREATED | STAGE | RESPONSIBLE | FIELD | TASK_DONE
+  kind      String
+  text      String
+  authorId  String?
+  author    User?    @relation("LeadEventAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  createdAt DateTime @default(now())
+
+  @@index([leadId, createdAt])
+}
+
+/// Follow-up on a lead («перезвонить завтра»).
+model LeadTask {
+  id         String    @id @default(cuid())
+  leadId     String
+  lead       Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  text       String
+  dueAt      DateTime
+  doneAt     DateTime?
+  result     String?
+  assigneeId String?
+  assignee   User?     @relation("LeadTaskAssignee", fields: [assigneeId], references: [id], onDelete: SetNull)
+  createdAt  DateTime  @default(now())
+
+  @@index([leadId])
+  @@index([doneAt, dueAt])
+}
+
+enum MessageStatus {
+  QUEUED // ours, not yet accepted by Wazzup (being sent or waiting for a retry)
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  INBOUND
+}
+
+model Message {
+  /// Also sent to Wazzup as crmMessageId, which makes retries safe.
+  id        String  @id @default(cuid())
+  contactId String
+  contact   Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  out       Boolean
+  /// Wazzup type: text, image, audio, video, document, vcard, geo, missing_call, …
+  type      String  @default("text")
+  text      String?
+  /// Remote file: Wazzup's link for inbound, our public link for outbound.
+  contentUri String?
+  fileName   String?
+  /// Local copy of an inbound file, relative to MEDIA_DIR.
+  mediaPath  String?
+
+  status    MessageStatus
+  wazzupId  String?       @unique
+  errorCode String?
+  errorText String?
+
+  authorId   String?
+  author     User?   @relation("MessageAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  /// Who sent it when it did not come from this CRM (phone, Wazzup app).
+  authorName String?
+
+  isEdited  Boolean @default(false)
+  isDeleted Boolean @default(false)
+
+  /// Outbox bookkeeping.
+  attempts      Int       @default(0)
+  nextAttemptAt DateTime?
+  lockedUntil   DateTime?
+  /// First attempt that may or may not have reached Wazzup (timeout / 5xx).
+  ambiguousAt   DateTime?
+
+  /// When the message was sent/received; chat order.
+  sentAt    DateTime @default(now())
+  createdAt DateTime @default(now())
+
+  @@index([contactId, sentAt])
+  @@index([status, nextAttemptAt])
+}
+
+/// Every webhook body is stored before it is processed, so a crash cannot lose a message.
+model WebhookEvent {
+  id          String    @id @default(cuid())
+  payload     Json
+  receivedAt  DateTime  @default(now())
+  processedAt DateTime?
+  attempts    Int       @default(0)
+  error       String?
+
+  @@index([processedAt, receivedAt])
+}
+
+/// A delivery status that arrived before we stored the id of the message it belongs to.
+model PendingStatus {
+  wazzupId  String   @id
+  status    String
+  errorCode String?
+  errorText String?
+  at        DateTime @default(now())
+}
+
+model CrmSetting {
+  key   String @id
+  value String
 }

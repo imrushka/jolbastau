@@ -1,0 +1,425 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { Check, ExternalLink, Phone, Trash2, X } from "lucide-react";
+import type { LeadFullDTO, LeadTaskDTO, MessageDTO } from "@/lib/crm/dto";
+import { api, fmtDateTime, fmtPhone, money, newId, useLive, useMeta, useNow, type Meta } from "./client";
+import { Composer, Feed } from "./Feed";
+
+// Opening a lead a second time (or after hovering its card) is instant; fresh data replaces it a moment later.
+const cache = new Map<string, LeadFullDTO>();
+const inflight = new Map<string, Promise<LeadFullDTO>>();
+
+function fetchLead(id: string): Promise<LeadFullDTO> {
+  let p = inflight.get(id);
+  if (!p) {
+    p = api<LeadFullDTO>(`/api/crm/leads/${id}`).then((d) => { cache.set(id, d); return d; }).finally(() => inflight.delete(id));
+    inflight.set(id, p);
+  }
+  return p;
+}
+
+/** Warm the cache, e.g. when the pointer rests on a card. */
+export function prefetchLead(id: string) {
+  if (!cache.has(id)) void fetchLead(id).catch(() => {});
+}
+
+interface Unsent { text?: string; contentUri?: string; fileName?: string; type?: string }
+
+export function LeadPanel({ leadId, onClose, onOpenLead, onGone }: { leadId: string; onClose?: () => void; onOpenLead: (id: string) => void; onGone?: () => void }) {
+  const meta = useMeta();
+  const now = useNow();
+  const [data, setData] = useState<LeadFullDTO | null>(() => cache.get(leadId) ?? null);
+  const [older, setOlder] = useState<MessageDTO[]>([]);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [pending, setPending] = useState<MessageDTO[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [previews] = useState(() => new Map<string, string>());
+  const unsent = useRef(new Map<string, Unsent>());
+  const current = useRef(leadId);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const contactId = data?.contact.id ?? null;
+
+  const seq = useRef(0);
+  const refetch = useCallback(async (first = false) => {
+    const id = current.current;
+    const mine = ++seq.current;
+    try {
+      // The first load may reuse a request started by hovering the card; later ones must be fresh.
+      const d = first ? await fetchLead(id) : await api<LeadFullDTO>(`/api/crm/leads/${id}`);
+      if (current.current !== id || mine !== seq.current) return;
+      cache.set(id, d);
+      setData(d);
+      setPending((p) => p.filter((m) => !d.messages.some((s) => s.id === m.id)));
+      setError(null);
+    } catch (e) {
+      if (current.current !== id || mine !== seq.current) return;
+      if ((e as Error).message === "Сделка не найдена") onGone?.();
+      setError((e as Error).message);
+    }
+  }, [onGone]);
+
+  // Another lead was opened in the same panel.
+  useEffect(() => {
+    current.current = leadId;
+    const cached = cache.get(leadId) ?? null;
+    setData(cached);
+    setOlder([]);
+    setPending([]);
+    setHasMore(cached?.hasMoreMessages ?? false);
+    setError(null);
+    void refetch(true);
+  }, [leadId, refetch]);
+
+  useEffect(() => {
+    if (data && older.length === 0) setHasMore(data.hasMoreMessages);
+  }, [data, older.length]);
+
+  // Seeing the chat clears its unread counter.
+  const unread = data?.contact.unread ?? 0;
+  useEffect(() => {
+    if (contactId && unread > 0 && document.visibilityState === "visible") void api(`/api/crm/chats/${contactId}/read`, { method: "POST" }).catch(() => {});
+  }, [contactId, unread]);
+
+  useLive((e) => {
+    if (e.kind === "resync" || e.leadId === leadId || (e.contactId && e.contactId === contactId)) {
+      if (timer.current) clearTimeout(timer.current);
+      timer.current = setTimeout(() => void refetch(), 80);
+    }
+  });
+  useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
+
+  const act = useCallback(async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      setError(null);
+      await refetch();
+    } catch (e) {
+      setError((e as Error).message);
+      await refetch();
+    }
+  }, [refetch]);
+
+  const patch = useCallback((body: Record<string, unknown>) => act(() => api(`/api/crm/leads/${leadId}`, { method: "PATCH", body })), [act, leadId]);
+
+  const post = useCallback(async (id: string, contact: string, payload: Unsent) => {
+    try {
+      await api(`/api/crm/chats/${contact}/messages`, { body: { id, ...payload } });
+      unsent.current.delete(id);
+    } catch (e) {
+      // The server may not have the message at all: keep it on screen, marked, with a retry.
+      unsent.current.set(id, payload);
+      setPending((p) => p.map((m) => (m.id === id ? { ...m, status: "FAILED", errorText: `${(e as Error).message}. Сообщение не отправлено.` } : m)));
+    }
+    void refetch();
+  }, [refetch]);
+
+  const send = useCallback((payload: Unsent, preview?: string) => {
+    if (!contactId || !meta) return;
+    const id = newId();
+    if (preview) previews.set(id, preview);
+    setPending((p) => [...p, {
+      id, out: true, type: payload.type ?? "text", text: payload.text ?? null, fileName: payload.fileName ?? null, hasFile: !!payload.contentUri,
+      status: "QUEUED", errorText: null, authorName: meta.me.name, sentAt: new Date().toISOString(), isEdited: false, isDeleted: false,
+    }]);
+    void post(id, contactId, payload);
+  }, [contactId, meta, post, previews]);
+
+  const retry = useCallback((id: string) => {
+    const payload = unsent.current.get(id);
+    if (payload && contactId) {
+      setPending((p) => p.map((m) => (m.id === id ? { ...m, status: "QUEUED", errorText: null } : m)));
+      void post(id, contactId, payload);
+    } else {
+      void act(() => api(`/api/crm/messages/${id}/retry`, { method: "POST" }));
+    }
+  }, [act, contactId, post]);
+
+  const loadMore = useCallback(async () => {
+    if (!contactId || !data) return;
+    const first = older[0] ?? data.messages[0];
+    if (!first) return;
+    setLoadingMore(true);
+    try {
+      const page = await api<{ messages: MessageDTO[]; hasMore: boolean }>(`/api/crm/chats/${contactId}/messages?before=${encodeURIComponent(first.sentAt)}`);
+      setOlder((o) => [...page.messages, ...o]);
+      setHasMore(page.hasMore);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [contactId, data, older]);
+
+  if (!data || !meta) {
+    return (
+      <div className="flex h-full items-center justify-center bg-white text-sm text-gray-400">
+        {error ? <span className="text-red-600">{error}</span> : "Загрузка…"}
+      </div>
+    );
+  }
+
+  const seen = new Set<string>();
+  const messages = [...older, ...data.messages, ...pending].filter((m) => (seen.has(m.id) ? false : (seen.add(m.id), true)));
+  const windowOpen = !!data.contact.lastInboundAt && now - new Date(data.contact.lastInboundAt).getTime() < 24 * 3600_000;
+
+  return (
+    <div className="flex h-full min-h-0 bg-white">
+      <Info key={data.lead.id} data={data} meta={meta} patch={patch} act={act} onOpenLead={onOpenLead} onClose={onClose} onGone={onGone} error={error} />
+      <div className="flex min-w-0 flex-1 flex-col border-l border-gray-200">
+        <Feed chatKey={leadId} messages={messages} events={data.events} hasMore={hasMore} loadingMore={loadingMore} onLoadMore={loadMore} onRetry={retry} previews={previews} />
+        <Composer
+          key={data.contact.id}
+          draftKey={data.contact.id}
+          disabledReason={data.connected ? null : "Wazzup ещё не подключён — сообщения в WhatsApp не отправляются. Подключите его в настройках раздела «Лиды»."}
+          warning={windowOpen ? null : data.contact.lastInboundAt ? "Клиент не писал больше 24 часов. WhatsApp Business доставит обычное сообщение, только если клиент напишет первым." : "Клиент ещё не писал вам. WhatsApp Business не доставляет обычные сообщения первым — нужен шаблон или сообщение от клиента."}
+          onSend={(text) => send({ text })}
+          onFile={async (file) => {
+            const form = new FormData();
+            form.set("file", file);
+            const up = await api<{ url: string; fileName: string; type: string }>("/api/crm/upload", { form });
+            send({ contentUri: up.url, fileName: up.fileName, type: up.type }, up.type === "image" ? URL.createObjectURL(file) : undefined);
+          }}
+          onNote={(text) => api(`/api/crm/leads/${leadId}/notes`, { body: { text } }).then(() => refetch())}
+          onTask={(text, dueAt) => api(`/api/crm/leads/${leadId}/tasks`, { body: { text, dueAt: dueAt.toISOString() } }).then(() => refetch())}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** Text that turns into an input when clicked; saves on Enter or when focus leaves. */
+function Editable({ value, shown, onSave, className = "", numeric = false, placeholder }: { value: string; shown?: string; onSave: (v: string) => void; className?: string; numeric?: boolean; placeholder?: string }) {
+  const [draft, setDraft] = useState<string | null>(null);
+  if (draft === null) {
+    return (
+      <button type="button" onClick={() => setDraft(value)} className={`w-full truncate rounded-md px-1.5 py-0.5 text-left hover:bg-gray-100 ${className}`} title="Нажмите, чтобы изменить">
+        {value ? (shown ?? value) : <span className="text-gray-400">{placeholder ?? "—"}</span>}
+      </button>
+    );
+  }
+  const commit = () => {
+    const v = draft.trim();
+    setDraft(null);
+    if (v !== value) onSave(v);
+  };
+  return (
+    <input
+      autoFocus
+      value={draft}
+      inputMode={numeric ? "numeric" : undefined}
+      onChange={(e) => setDraft(numeric ? e.target.value.replace(/[^\d]/g, "") : e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => { if (e.key === "Enter") commit(); if (e.key === "Escape") setDraft(null); }}
+      className={`w-full rounded-md border border-gray-900 px-1.5 py-0.5 outline-none ${className}`}
+    />
+  );
+}
+
+function Row({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="grid grid-cols-[104px_minmax(0,1fr)] items-center gap-2 py-1">
+      <span className="text-xs text-gray-500">{label}</span>
+      <div className="min-w-0 text-sm">{children}</div>
+    </div>
+  );
+}
+
+function Info({ data, meta, patch, act, onOpenLead, onClose, onGone, error }: {
+  data: LeadFullDTO; meta: Meta; patch: (b: Record<string, unknown>) => Promise<void>; act: (fn: () => Promise<unknown>) => Promise<void>;
+  onOpenLead: (id: string) => void; onClose?: () => void; onGone?: () => void; error: string | null;
+}) {
+  const { lead, contact } = data;
+  const stage = meta.stages.find((s) => s.id === lead.stageId);
+  const [askReason, setAskReason] = useState<string | null>(null);
+  const [tag, setTag] = useState("");
+  const [armed, setArmed] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const reason = meta.reasons.find((r) => r.id === lead.lossReasonId);
+
+  const pickStage = (stageId: string) => {
+    const target = meta.stages.find((s) => s.id === stageId);
+    if (target?.kind === "LOST") setAskReason(stageId);
+    else void patch({ stageId });
+  };
+
+  const openTasks = data.tasks.filter((t) => !t.doneAt);
+  const doneTasks = data.tasks.filter((t) => t.doneAt);
+  const lms = (path: string) => `/dashboard/leads/${lead.id}/student?next=${encodeURIComponent(path)}`;
+
+  return (
+    <aside className="flex w-[330px] shrink-0 flex-col overflow-y-auto">
+      <div className="border-b border-gray-100 px-4 pb-3 pt-3">
+        <div className="flex items-start gap-2">
+          <div className="min-w-0 flex-1">
+            <Editable value={lead.name} onSave={(name) => void patch({ name })} className="text-base font-semibold text-gray-900" />
+            <p className="px-1.5 text-xs text-gray-400">Сделка #{lead.number} · создана {fmtDateTime(lead.createdAt)}</p>
+          </div>
+          {onClose && (
+            <button type="button" onClick={onClose} title="Закрыть (Esc)" className="rounded-lg p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-900">
+              <X size={18} />
+            </button>
+          )}
+        </div>
+        <div className="mt-2.5">
+          <select
+            value={lead.stageId}
+            onChange={(e) => pickStage(e.target.value)}
+            className="w-full cursor-pointer rounded-lg border-0 px-3 py-2 text-sm font-semibold text-gray-900 outline-none ring-1 ring-black/10"
+            style={{ backgroundColor: stage?.color ?? "#eee" }}
+          >
+            {meta.stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </select>
+          {stage?.kind === "LOST" && !askReason && (
+            <button type="button" onClick={() => setAskReason(lead.stageId)} className="mt-1 text-xs text-gray-600 underline">
+              Причина: {reason?.name ?? "не указана"}
+            </button>
+          )}
+          {askReason && (
+            <div className="mt-2 rounded-xl border border-gray-200 bg-gray-50 p-2">
+              <p className="mb-1.5 px-1 text-xs font-medium text-gray-700">Почему сделка не состоялась?</p>
+              <div className="flex flex-col gap-1">
+                {meta.reasons.map((r) => (
+                  <button key={r.id} type="button" onClick={() => { const stageId = askReason; setAskReason(null); void patch({ stageId, lossReasonId: r.id }); }} className="rounded-lg bg-white px-2.5 py-1.5 text-left text-sm ring-1 ring-gray-200 hover:ring-gray-900">
+                    {r.name}
+                  </button>
+                ))}
+                {meta.reasons.length === 0 && <p className="px-1 text-xs text-gray-500">Добавьте причины отказа в настройках.</p>}
+                <button type="button" onClick={() => setAskReason(null)} className="px-1 pt-1 text-left text-xs text-gray-500 hover:text-gray-900">Отмена</button>
+              </div>
+            </div>
+          )}
+        </div>
+        {error && <p className="mt-2 rounded-lg bg-red-50 px-2.5 py-1.5 text-xs text-red-700">{error}</p>}
+      </div>
+
+      <div className="border-b border-gray-100 px-4 py-2.5">
+        <Row label="Бюджет">
+          <Editable numeric value={lead.budget ? String(lead.budget) : ""} shown={money(lead.budget)} placeholder="0 ₸" onSave={(v) => void patch({ budget: Number(v) || 0 })} className="font-medium" />
+        </Row>
+        <Row label="Ответственный">
+          <select value={lead.responsibleId ?? ""} onChange={(e) => void patch({ responsibleId: e.target.value || null })} className="w-full cursor-pointer rounded-md bg-transparent px-1 py-0.5 outline-none hover:bg-gray-100">
+            <option value="">Не назначен</option>
+            {meta.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+          </select>
+        </Row>
+        <Row label="Теги">
+          <div className="flex flex-wrap items-center gap-1 px-1">
+            {lead.tags.map((t) => (
+              <span key={t} className="inline-flex items-center gap-1 rounded-full bg-gray-100 px-2 py-0.5 text-xs">
+                {t}
+                <button type="button" onClick={() => void patch({ tags: lead.tags.filter((x) => x !== t) })} className="text-gray-400 hover:text-gray-900" aria-label={`Убрать тег ${t}`}>×</button>
+              </span>
+            ))}
+            <input
+              value={tag}
+              onChange={(e) => setTag(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && tag.trim()) { void patch({ tags: [...lead.tags, tag.trim()] }); setTag(""); } }}
+              placeholder="+ тег"
+              className="w-16 min-w-0 flex-1 bg-transparent py-0.5 text-xs outline-none placeholder:text-gray-400"
+            />
+          </div>
+        </Row>
+      </div>
+
+      <div className="border-b border-gray-100 px-4 py-2.5">
+        <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-400">Клиент</p>
+        <Row label="Имя"><Editable value={contact.name} onSave={(contactName) => void patch({ contactName })} className="font-medium" /></Row>
+        <Row label="WhatsApp">
+          <button
+            type="button"
+            onClick={() => { void navigator.clipboard?.writeText(`+${contact.phone ?? ""}`); setCopied(true); setTimeout(() => setCopied(false), 1200); }}
+            className="flex items-center gap-1.5 rounded-md px-1.5 py-0.5 hover:bg-gray-100"
+            title="Скопировать номер"
+          >
+            <Phone size={13} className="text-gray-400" /> {fmtPhone(contact.phone)} {copied && <span className="text-xs text-emerald-600">скопировано</span>}
+          </button>
+        </Row>
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          <a href={lms("/dashboard/sales?tab=trials")} className="rounded-lg border border-gray-300 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50">Записать на пробный</a>
+          <a href={lms("/dashboard/sales/new")} className="rounded-lg border border-gray-300 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50">Оформить продажу</a>
+          {contact.studentId && (
+            <Link href={`/dashboard/students/${contact.studentId}`} className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-xs font-medium text-gray-500 hover:text-gray-900">
+              Карточка студента <ExternalLink size={11} />
+            </Link>
+          )}
+        </div>
+      </div>
+
+      <div className="border-b border-gray-100 px-4 py-2.5">
+        <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400">Задачи</p>
+        {openTasks.length === 0 && <p className={`text-xs ${lead.closedAt ? "text-gray-400" : "font-medium text-red-600"}`}>{lead.closedAt ? "Нет задач" : "Нет задач — поставьте следующую в поле ввода справа"}</p>}
+        <div className="flex flex-col gap-1.5">
+          {openTasks.map((t) => <TaskRow key={t.id} task={t} act={act} />)}
+        </div>
+        {doneTasks.length > 0 && (
+          <details className="mt-2">
+            <summary className="cursor-pointer text-xs text-gray-400 hover:text-gray-700">Выполненные: {doneTasks.length}</summary>
+            <ul className="mt-1 flex flex-col gap-1">
+              {doneTasks.map((t) => (
+                <li key={t.id} className="text-xs text-gray-500">
+                  <span className="line-through">{t.text}</span>{t.result ? ` — ${t.result}` : ""}
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+      </div>
+
+      {data.otherLeads.length > 0 && (
+        <div className="border-b border-gray-100 px-4 py-2.5">
+          <p className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-400">Другие сделки клиента</p>
+          {data.otherLeads.map((o) => (
+            <button key={o.id} type="button" onClick={() => onOpenLead(o.id)} className="block w-full truncate rounded-md px-1.5 py-1 text-left text-sm hover:bg-gray-100">
+              #{o.number} {o.name} <span className="text-xs text-gray-400">· {o.stageName}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div className="mt-auto px-4 py-3">
+        <button
+          type="button"
+          onClick={() => {
+            if (!armed) { setArmed(true); setTimeout(() => setArmed(false), 4000); return; }
+            void api(`/api/crm/leads/${lead.id}`, { method: "DELETE" }).then(() => onGone?.()).catch(() => {});
+          }}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium ${armed ? "bg-red-600 text-white" : "text-gray-400 hover:text-red-600"}`}
+        >
+          <Trash2 size={13} />
+          {armed ? (data.otherLeads.length ? "Точно удалить сделку? Нажмите ещё раз" : "Удалить сделку вместе с перепиской? Нажмите ещё раз") : "Удалить сделку"}
+        </button>
+      </div>
+    </aside>
+  );
+}
+
+function TaskRow({ task, act }: { task: LeadTaskDTO; act: (fn: () => Promise<unknown>) => Promise<void> }) {
+  const [closing, setClosing] = useState(false);
+  const [result, setResult] = useState("");
+  const overdue = new Date(task.dueAt).getTime() < useNow();
+  const done = () => act(() => api(`/api/crm/tasks/${task.id}`, { method: "PATCH", body: { done: true, result } }));
+  return (
+    <div className={`rounded-lg border px-2.5 py-1.5 ${overdue ? "border-red-200 bg-red-50" : "border-gray-200 bg-white"}`}>
+      <div className="flex items-start gap-2">
+        <button type="button" onClick={() => setClosing((c) => !c)} title="Выполнить" className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border border-gray-400 text-transparent hover:border-emerald-600 hover:text-emerald-600">
+          <Check size={12} />
+        </button>
+        <div className="min-w-0 flex-1">
+          <p className="break-words text-sm text-gray-900">{task.text}</p>
+          <p className={`text-xs ${overdue ? "font-medium text-red-600" : "text-gray-500"}`}>{overdue ? "Просрочено: " : ""}{fmtDateTime(task.dueAt)}</p>
+        </div>
+        <button type="button" onClick={() => void act(() => api(`/api/crm/tasks/${task.id}`, { method: "DELETE" }))} className="text-gray-300 hover:text-red-600" aria-label="Удалить задачу">×</button>
+      </div>
+      {closing && (
+        <div className="mt-1.5 flex gap-1.5">
+          <input autoFocus value={result} onChange={(e) => setResult(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") void done(); }} placeholder="Результат (необязательно)" className="min-w-0 flex-1 rounded-md border border-gray-300 px-2 py-1 text-xs outline-none focus:border-gray-900" />
+          <button type="button" onClick={() => void done()} className="rounded-md bg-gray-900 px-2 py-1 text-xs font-medium text-white">Готово</button>
+        </div>
+      )}
+    </div>
+  );
+}

@@ -14,6 +14,9 @@ FROM node:22-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 RUN addgroup --system --gid 1001 nodejs && adduser --system --uid 1001 nextjs
+# Chat attachments live on a volume mounted here; it must belong to the app user.
+RUN mkdir -p /data/media && chown -R nextjs:nodejs /data
+ENV MEDIA_DIR=/data/media
 
 COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./

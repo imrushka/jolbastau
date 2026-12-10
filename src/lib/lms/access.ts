@@ -46,6 +46,8 @@ export const ROLE_LABEL: Record<Role, string> = {
 /** What each section of the dashboard allows. */
 export const SECTION_ROLES = {
   dashboard: ["ADMIN", "BRANCH_MANAGER", "SALES", "TEACHER", "STUDENT"],
+  // CRM: funnel and WhatsApp chats. Admin only for now; sales managers are added later.
+  leads: ["ADMIN"],
   sales: ["ADMIN", "BRANCH_MANAGER", "SALES"],
   schedule: ["ADMIN", "BRANCH_MANAGER", "SALES", "TEACHER"],
   groups: ["ADMIN", "BRANCH_MANAGER"],

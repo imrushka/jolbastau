@@ -1,0 +1,80 @@
+// Shapes exchanged between the CRM API and the browser. Dates travel as ISO strings.
+
+export type MsgStatus = "QUEUED" | "SENT" | "DELIVERED" | "READ" | "FAILED" | "INBOUND";
+export type StageKind = "INBOX" | "OPEN" | "WON" | "LOST";
+
+export interface MessageDTO {
+  id: string;
+  out: boolean;
+  type: string;
+  text: string | null;
+  fileName: string | null;
+  hasFile: boolean;
+  status: MsgStatus;
+  errorText: string | null;
+  authorName: string | null;
+  sentAt: string;
+  isEdited: boolean;
+  isDeleted: boolean;
+}
+
+export interface ChatSummary {
+  unread: number;
+  lastMessageText: string | null;
+  lastMessageAt: string | null;
+  lastMessageOut: boolean;
+  lastMessageStatus: MsgStatus | null;
+}
+
+export interface LeadCardDTO {
+  id: string;
+  number: number;
+  name: string;
+  budget: number;
+  stageId: string;
+  activityAt: string;
+  responsibleName: string | null;
+  tags: string[];
+  /** Earliest unfinished follow-up; null = no task. */
+  nextTaskAt: string | null;
+  contact: { id: string; name: string; phone: string | null } & ChatSummary;
+}
+
+export interface StageDTO { id: string; name: string; color: string; kind: StageKind; position: number }
+export interface BoardStageDTO extends StageDTO { count: number; sum: number; leads: LeadCardDTO[]; hasMore: boolean }
+export interface BoardDTO {
+  stages: BoardStageDTO[];
+  reasons: { id: string; name: string }[];
+  users: { id: string; name: string }[];
+  me: { id: string; name: string };
+}
+
+export interface LeadEventDTO { id: string; kind: string; text: string; authorName: string | null; createdAt: string }
+export interface LeadTaskDTO { id: string; text: string; dueAt: string; doneAt: string | null; result: string | null; assigneeName: string | null }
+
+export interface LeadFullDTO {
+  lead: {
+    id: string; number: number; name: string; budget: number; tags: string[]; stageId: string;
+    responsibleId: string | null; lossReasonId: string | null; closedAt: string | null; createdAt: string;
+  };
+  contact: { id: string; name: string; phone: string | null; chatType: string; lastInboundAt: string | null; studentId: string | null; unread: number };
+  events: LeadEventDTO[];
+  tasks: LeadTaskDTO[];
+  messages: MessageDTO[];
+  hasMoreMessages: boolean;
+  /** The same client's other deals. */
+  otherLeads: { id: string; number: number; name: string; stageName: string; closed: boolean }[];
+  /** False until Wazzup is connected in the settings. */
+  connected: boolean;
+}
+
+export interface ChatRowDTO extends ChatSummary {
+  contactId: string;
+  name: string;
+  phone: string | null;
+  leadId: string | null;
+  stageName: string | null;
+  stageColor: string | null;
+  /** Set when the row matched a search by message text. */
+  snippet?: string | null;
+}

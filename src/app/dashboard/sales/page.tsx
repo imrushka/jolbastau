@@ -32,7 +32,7 @@ export default async function SalesPage({ searchParams }: PageProps<"/dashboard/
 
   if (tab === "trials") {
     const one = (k: string) => (typeof sp[k] === "string" ? (sp[k] as string) : "");
-    return <Trials viewer={viewer} tabs={tabs} branchParam={one("branch")} dateParam={one("date")} slotParam={one("slot")} />;
+    return <Trials viewer={viewer} tabs={tabs} branchParam={one("branch")} dateParam={one("date")} slotParam={one("slot")} studentParam={one("student")} />;
   }
 
   const salesScope = viewer.role === "SALES" ? { managerId: viewer.id } : scope;

@@ -16,6 +16,9 @@ services:
     env_file: .env
     depends_on:
       - db
+    volumes:
+      # CRM chat attachments (files sent to and received from WhatsApp)
+      - media_data:/data
     networks:
       - internal
 
@@ -34,6 +37,7 @@ services:
 
 volumes:
   db_data:
+  media_data:
   caddy_data:
   caddy_config:
 

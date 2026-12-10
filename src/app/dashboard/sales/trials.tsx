@@ -18,12 +18,15 @@ export async function Trials({
   branchParam,
   dateParam,
   slotParam,
+  studentParam,
 }: {
   viewer: Viewer;
   tabs: React.ReactNode;
   branchParam: string;
   dateParam: string;
   slotParam: string;
+  /** Preselected student, when coming from a lead. */
+  studentParam: string;
 }) {
   const scope = branchFilter(viewer);
   const branches = await prisma.branch.findMany({ where: scope.branchId ? { id: scope.branchId } : {}, orderBy: { name: "asc" } });
@@ -96,7 +99,7 @@ export async function Trials({
   const roomName = new Map(rooms.map((r) => [r.id, r.name]));
 
   const href = (patch: Record<string, string>) => {
-    const p = new URLSearchParams({ tab: "trials", branch: branch.id, date: anchor, ...patch });
+    const p = new URLSearchParams({ tab: "trials", branch: branch.id, date: anchor, ...(studentParam ? { student: studentParam } : {}), ...patch });
     return `/dashboard/sales?${p.toString()}`;
   };
 
@@ -190,7 +193,7 @@ export async function Trials({
           <div id="book" />
           <ActionForm action={createTrial} resetOnSuccess>
             <input type="hidden" name="branchId" value={branch.id} />
-            <StudentPicker students={students} />
+            <StudentPicker students={students} value={students.some((s) => s.id === studentParam) ? studentParam : null} />
             {picked && pickedAvail ? (
               <>
                 <input type="hidden" name="date" value={picked.date} />

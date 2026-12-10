@@ -5,6 +5,7 @@ import { refresh } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireRole } from "@/lib/lms/access";
 import { getBalance } from "@/lib/lms/queries";
+import { leadProgress } from "@/lib/crm/automation";
 import { bool, formAction, int, opt, req, str, UserError } from "./util";
 
 function studentData(fd: FormData) {
@@ -55,6 +56,7 @@ export const createSale = formAction(async (fd) => {
   await prisma.sale.create({
     data: { studentId, managerId, branchId, theoryClasses, drivingClasses, spravka, pddSubscription, amount, note: opt(fd, "note") },
   });
+  await leadProgress(studentId, { kind: "sold", amount }, viewer.id);
   redirect(`/dashboard/students/${studentId}`);
 });
 
