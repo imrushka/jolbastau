@@ -9,10 +9,13 @@ type Step =
   | { kind: "trialMissed" }
   | { kind: "sold"; amount: number };
 
-const TARGET = { trialBooked: "stage_trial", trialDone: "stage_trialdone" } as const;
+/** «Пробный не пройден» = the client did not show up. After a conducted trial the client is deciding. */
+const NO_SHOW = "stage_trialdone";
+const TARGET = { trialBooked: "stage_trial", trialMissed: NO_SHOW, trialDone: "stage_deciding" } as const;
+const NOTE = { trialMissed: "Не пришёл на пробный урок", trialDone: "Пробный урок проведён" } as const;
 
 /**
- * Moves the student's open lead forward (never backwards). Best effort: a problem here
+ * Moves the student's open lead along the funnel. Best effort: a problem here
  * must never break booking a trial or recording a sale, so it only logs.
  */
 export async function leadProgress(studentId: string, step: Step, authorId?: string | null): Promise<void> {
@@ -23,10 +26,6 @@ export async function leadProgress(studentId: string, step: Step, authorId?: str
       const lead = await findOpenLead(tx, contact.id);
       if (!lead) return null;
 
-      if (step.kind === "trialMissed") {
-        await logEvent(tx, lead.id, "FIELD", "Не пришёл на пробный урок", authorId);
-        return lead.id;
-      }
       if (step.kind === "sold") {
         const won = await tx.leadStage.findFirst({ where: { kind: "WON" } });
         if (!won) return null;
@@ -35,10 +34,12 @@ export async function leadProgress(studentId: string, step: Step, authorId?: str
         await moveLead(tx, { leadId: lead.id, stageId: won.id, authorId });
         return lead.id;
       }
-      await logEvent(tx, lead.id, "FIELD", step.kind === "trialBooked" ? `Записан на пробный урок: ${step.when}` : "Пробный урок проведён", authorId);
+      await logEvent(tx, lead.id, "FIELD", step.kind === "trialBooked" ? `Записан на пробный урок: ${step.when}` : NOTE[step.kind], authorId);
       const target = await tx.leadStage.findUnique({ where: { id: TARGET[step.kind] } });
       // The stage may have been deleted in the settings; then only the note above is kept.
-      if (target && target.kind === "OPEN" && (lead.stage.kind === "INBOX" || lead.stage.position < target.position)) {
+      // Forward only — except that a client who missed a trial and books another one goes back to «Записан».
+      const rebooked = step.kind === "trialBooked" && lead.stageId === NO_SHOW;
+      if (target && target.kind === "OPEN" && (lead.stage.kind === "INBOX" || lead.stage.position < target.position || rebooked)) {
         await moveLead(tx, { leadId: lead.id, stageId: target.id, authorId });
       }
       return lead.id;
