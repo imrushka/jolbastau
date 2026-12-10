@@ -14,6 +14,8 @@ import { normalizePhone, formatPhone, looksLikePhone } from "../src/lib/crm/phon
 import { preview } from "../src/lib/crm/rules";
 
 const WRITE = process.argv.includes("--write");
+/** Re-apply amo's stage, budget and tasks to deals imported earlier. Off by default: people may have worked on them in the LMS since. */
+const UPDATE = process.argv.includes("--update");
 const [HOST, TOKEN] = readFileSync(new URL("../.amo-token", import.meta.url), "utf8").trim().split("\n").map((s) => s.trim());
 
 /** amo status id → our stage id (both funnels have the same stages). */
@@ -84,6 +86,18 @@ async function main() {
     await all("/api/v4/tasks", "tasks"),
     await all("/api/v4/leads/notes?filter[note_type]=common", "notes"),
   ];
+  // «Неразобранное» in amo is a separate list: requests nobody accepted yet are not among the deals above.
+  const known = new Set(amoLeads.map((l) => l.id as number));
+  let pending = 0;
+  for (const u of await all("/api/v4/leads/unsorted?filter[category]=chats", "unsorted")) {
+    const leadId = u._embedded?.leads?.[0]?.id as number | undefined;
+    const contactId = u._embedded?.contacts?.[0]?.id as number | undefined;
+    if (!leadId || !contactId || known.has(leadId)) continue;
+    known.add(leadId); pending++;
+    const at = Number(u.metadata?.last_message_text) || u.created_at;
+    amoLeads.push({ id: leadId, name: "", price: 0, status_id: 88072370, responsible_user_id: null, loss_reason_id: null, created_at: u.created_at, updated_at: at, closed_at: null, _embedded: { tags: [], contacts: [{ id: contactId, is_main: true }] } });
+  }
+  console.log(`amo «Неразобранное»: ${pending} requests not accepted yet`);
   console.log(`amo: ${amoLeads.length} deals, ${amoContacts.length} contacts, ${amoTasks.length} tasks, ${amoNotes.length} notes, ${amoReasons.length} loss reasons, ${amoUsers.length} users`);
 
   // ── Users: same e-mail → same person; everyone else falls back to the first admin ──
@@ -144,7 +158,7 @@ async function main() {
 
   const contactIdByPhone = new Map<string, string>();
   const leadIdByAmo = new Map<number, string>();
-  const stats = { contactsNew: 0, contactsOld: 0, leadsNew: 0, leadsUpdated: 0, leadsAdopted: 0, tasksNew: 0, tasksUpdated: 0, tasksSkipped: 0, notesNew: 0, messagesNew: 0 };
+  const stats = { contactsNew: 0, contactsOld: 0, leadsNew: 0, leadsUpdated: 0, leadsKept: 0, leadsAdopted: 0, tasksNew: 0, tasksUpdated: 0, tasksSkipped: 0, notesNew: 0, messagesNew: 0 };
 
   if (WRITE) {
     // Oldest first, so lead numbers follow the order the deals were created in.
@@ -174,7 +188,7 @@ async function main() {
         contactIdByPhone.set(phone, mine.id);
 
         const existing = await tx.lead.findUnique({ where: { amoId: lead.id } });
-        if (existing) { await tx.lead.update({ where: { id: existing.id }, data }); leadIdByAmo.set(lead.id, existing.id); stats.leadsUpdated++; return; }
+        if (existing) { leadIdByAmo.set(lead.id, existing.id); if (UPDATE) { await tx.lead.update({ where: { id: existing.id }, data }); stats.leadsUpdated++; } else stats.leadsKept++; return; }
 
         // The client already wrote to the LMS after the switch and got a fresh inbox deal: that deal *is* this amo deal.
         const fresh = closed ? null : await tx.lead.findFirst({ where: { contactId: mine.id, amoId: null, stage: { kind: "INBOX" } }, orderBy: { createdAt: "desc" } });
@@ -211,7 +225,7 @@ async function main() {
         assigneeId: userOf(t.responsible_user_id),
       };
       const existing = await prisma.leadTask.findUnique({ where: { amoId: t.id } });
-      if (existing) { await prisma.leadTask.update({ where: { id: existing.id }, data }); stats.tasksUpdated++; }
+      if (existing) { if (UPDATE) { await prisma.leadTask.update({ where: { id: existing.id }, data }); stats.tasksUpdated++; } }
       else { await prisma.leadTask.create({ data: { ...data, amoId: t.id, createdAt: date(t.created_at)! } }); stats.tasksNew++; }
     }
 
