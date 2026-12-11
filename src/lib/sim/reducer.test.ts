@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { reducer, initialState } from "./reducer";
 
-test("the cart starts on the Comfort package", () => {
+test("the cart starts on the offline Comfort package", () => {
+  assert.equal(initialState.cart.format, "offline");
   assert.equal(initialState.cart.slot, "comfort");
   assert.equal(initialState.cart.hours, 5);
 });
@@ -68,4 +69,38 @@ test("GO_TO_SCREEN resets the active journey panel when entering the journey scr
   let state = reducer(initialState, { type: "SET_JOURNEY_PANEL", index: 3 });
   state = reducer(state, { type: "GO_TO_SCREEN", screen: "journey" });
   assert.equal(state.activeJourneyPanel, 0);
+});
+
+test("SET_FORMAT keeps the same card and takes that format's contents", () => {
+  let state = reducer(initialState, { type: "SELECT_SLOT", slot: "start" });
+  state = reducer(state, { type: "SET_FORMAT", format: "online" });
+  assert.equal(state.cart.format, "online");
+  assert.equal(state.cart.slot, "start");
+  assert.equal(state.cart.hours, 0);
+  assert.equal(state.cart.pdd, true);
+  assert.equal(state.cart.med073, true);
+  state = reducer(state, { type: "SET_FORMAT", format: "offline" });
+  assert.equal(state.cart.hours, 3);
+  assert.equal(state.cart.pdd, false);
+});
+
+test("SET_FORMAT leaves a custom set exactly as it was built", () => {
+  let state = reducer(initialState, { type: "UPDATE_CART", patch: { hours: 9, pdd: false } });
+  state = reducer(state, { type: "SET_FORMAT", format: "online" });
+  assert.equal(state.cart.slot, "custom");
+  assert.equal(state.cart.hours, 9);
+  assert.equal(state.cart.pdd, false);
+  assert.deepEqual(state.cart.customDraft, { theory: true, med073: true, pdd: false, hours: 9 });
+});
+
+test("a package picked after switching format comes from the new format", () => {
+  let state = reducer(initialState, { type: "SET_FORMAT", format: "online" });
+  state = reducer(state, { type: "SELECT_SLOT", slot: "start" });
+  assert.equal(state.cart.hours, 0);
+});
+
+test("RESET_ALL goes back to offline", () => {
+  let state = reducer(initialState, { type: "SET_FORMAT", format: "online" });
+  state = reducer(state, { type: "RESET_ALL" });
+  assert.equal(state.cart.format, "offline");
 });

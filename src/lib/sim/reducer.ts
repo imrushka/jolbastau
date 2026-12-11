@@ -1,10 +1,10 @@
-import type { CartContents, CartState, SimAction, SimState } from "./types";
+import type { CartContents, CartState, Format, SimAction, SimState } from "./types";
 import { SIM_CONFIG } from "./config";
 
 export const CUSTOM_SLOT = "custom";
 
-function packageContents(packageId: string): CartContents | null {
-  const pkg = SIM_CONFIG.theoryPackages.find((p) => p.id === packageId);
+function packageContents(format: Format, packageId: string): CartContents | null {
+  const pkg = SIM_CONFIG.packages[format].find((p) => p.id === packageId);
   if (!pkg) return null;
   return {
     theory: true,
@@ -19,9 +19,10 @@ function contentsOf(cart: CartState): CartContents {
 }
 
 const DEFAULT_SLOT = "comfort";
+const DEFAULT_FORMAT: Format = "offline";
 
 function freshCart(): CartState {
-  return { ...packageContents(DEFAULT_SLOT)!, slot: DEFAULT_SLOT, customDraft: null, payToday: true };
+  return { ...packageContents(DEFAULT_FORMAT, DEFAULT_SLOT)!, format: DEFAULT_FORMAT, slot: DEFAULT_SLOT, customDraft: null, payToday: true };
 }
 
 export const initialState: SimState = {
@@ -40,7 +41,7 @@ function selectSlot(cart: CartState, slot: string): CartState {
     const draft = cart.customDraft ?? contentsOf(cart);
     return { ...cart, ...draft, slot, customDraft: draft };
   }
-  const contents = packageContents(slot);
+  const contents = packageContents(cart.format, slot);
   if (!contents) return cart;
   return { ...cart, ...contents, slot };
 }
@@ -68,6 +69,13 @@ export function reducer(state: SimState, action: SimAction): SimState {
 
     case "SELECT_SLOT":
       return { ...state, cart: selectSlot(state.cart, action.slot) };
+
+    case "SET_FORMAT": {
+      if (action.format === state.cart.format) return state;
+      // The same card stays in front: a package becomes its namesake of the other format, a custom set is kept as is.
+      const cart = { ...state.cart, format: action.format };
+      return { ...state, cart: cart.slot === CUSTOM_SLOT ? cart : selectSlot(cart, cart.slot) };
+    }
 
     case "SET_PAY_TODAY":
       return { ...state, cart: { ...state.cart, payToday: action.payToday } };

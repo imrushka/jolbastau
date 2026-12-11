@@ -3,6 +3,8 @@ export type Transmission = "auto" | "manual";
 export type Screen = "intro" | "journey" | "timeline" | "calculator";
 export type Experience = "none" | "little" | "confident";
 export type Urgency = "asap" | "noRush";
+/** How theory is studied: in class or online. Each has its own three packages. */
+export type Format = "offline" | "online";
 
 export interface Screen1Answers {
   experience: Experience | null;
@@ -21,6 +23,7 @@ export interface CartContents {
 export type CartSlot = string;
 
 export interface CartState extends CartContents {
+  format: Format;
   slot: CartSlot;
   /** Last custom configuration, restored whenever the Custom card is selected again. */
   customDraft: CartContents | null;
@@ -43,6 +46,7 @@ export type SimAction =
   | { type: "ANSWER"; patch: Partial<Screen1Answers> }
   | { type: "UPDATE_CART"; patch: Partial<CartContents> }
   | { type: "SELECT_SLOT"; slot: CartSlot }
+  | { type: "SET_FORMAT"; format: Format }
   | { type: "SET_PAY_TODAY"; payToday: boolean }
   | { type: "OPEN_VIDEO"; id: string }
   | { type: "CLOSE_VIDEO" }
@@ -62,11 +66,6 @@ export interface TheoryPackageDef extends PackageDef {
   includes: Array<"theory" | "pdd" | "med073">;
 }
 
-export interface PracticePackageDef extends PackageDef {
-  paidHours: number;
-  giftHours: number;
-}
-
 export interface SimConfig {
   currency: string;
   discountToday: number;
@@ -77,8 +76,8 @@ export interface SimConfig {
     pdd: number;
     hour: number;
   };
-  theoryPackages: TheoryPackageDef[];
-  practicePackages: PracticePackageDef[];
+  /** The three ready packages of each format, shown as roulette cards. */
+  packages: Record<Format, TheoryPackageDef[]>;
   lowHoursWarning: { ifNoExperienceBelow: number; recommend: number };
   timeline: {
     practiceWeeksFromScratch: number;

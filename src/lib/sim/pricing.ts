@@ -1,33 +1,4 @@
-import type {
-  CartInput,
-  PriceLineItem,
-  PriceResult,
-  PracticePackageDef,
-  SimConfig,
-  TheoryPackageDef,
-} from "./types";
-
-interface PracticeCombo {
-  ids: string[];
-  hours: number;
-  price: number;
-}
-
-/** All size-0/1/2 multisets of practicePackages: 1 empty + N singles + C(N+1,2) pairs-with-repetition. */
-function practiceCombos(packages: PracticePackageDef[]): PracticeCombo[] {
-  const combos: PracticeCombo[] = [{ ids: [], hours: 0, price: 0 }];
-  for (const p of packages) {
-    combos.push({ ids: [p.id], hours: p.hours, price: p.price });
-  }
-  for (let i = 0; i < packages.length; i++) {
-    for (let j = i; j < packages.length; j++) {
-      const a = packages[i];
-      const b = packages[j];
-      combos.push({ ids: [a.id, b.id], hours: a.hours + b.hours, price: a.price + b.price });
-    }
-  }
-  return combos;
-}
+import type { CartInput, Format, PriceLineItem, PriceResult, SimConfig, TheoryPackageDef } from "./types";
 
 interface TheoryOption {
   id: string | null;
@@ -67,7 +38,6 @@ function singleNamedMatch(componentIds: string[]): string | "custom" {
   if (componentIds.length !== 1) return "custom";
   const [only] = componentIds;
   if (only.startsWith("theoryPackage:")) return only.split(":")[1];
-  if (only.startsWith("practicePackage:")) return only.split(":")[1];
   return "custom";
 }
 
@@ -81,78 +51,69 @@ function isBetterTie(candidate: Candidate, best: Candidate): boolean {
   return candidateNamed && !bestNamed;
 }
 
-export function computePrice(cart: CartInput, config: SimConfig): PriceResult {
-  const tOptions = theoryOptions(config.theoryPackages, cart.theory);
-  const pCombos = practiceCombos(config.practicePackages);
+/**
+ * The cheapest way to buy the requested contents in the given format: bought item by item,
+ * or one of that format's packages plus whatever it lacks (extra hours, tests, the 073У form).
+ */
+export function computePrice(cart: CartInput, config: SimConfig, format: Format): PriceResult {
+  const tOptions = theoryOptions(config.packages[format], cart.theory);
   const hourPrice = config.separate.hour;
+
+  // Exactly a ready package is that package at its list price, even where item by item would add up to less:
+  // the same set must not show two different prices on two cards.
+  const exact = config.packages[format].find(
+    (p) => cart.theory && p.hours === cart.hours && p.includes.includes("pdd") === cart.pdd && p.includes.includes("med073") === cart.med073,
+  );
 
   let best: Candidate | null = null;
 
-  for (const tOpt of tOptions) {
-    for (const pCombo of pCombos) {
-      const coveredHours = tOpt.hours + pCombo.hours;
-      const remainingHours = Math.max(0, cart.hours - coveredHours);
-      const actualHours = Math.max(coveredHours, cart.hours);
+  for (const tOpt of exact ? tOptions.filter((o) => o.id === exact.id) : tOptions) {
+    const coveredHours = tOpt.hours;
+    const remainingHours = Math.max(0, cart.hours - coveredHours);
+    const actualHours = Math.max(coveredHours, cart.hours);
 
-      const lineItems: PriceLineItem[] = [];
-      const componentIds: string[] = [];
-      let total = 0;
+    const lineItems: PriceLineItem[] = [];
+    const componentIds: string[] = [];
+    let total = 0;
 
-      if (tOpt.id) {
-        const id = `theoryPackage:${tOpt.id}`;
-        lineItems.push({ id, labelKey: "theoryPackage", price: tOpt.price });
-        componentIds.push(id);
-        total += tOpt.price;
-      } else if (cart.theory) {
-        lineItems.push({ id: "separate:theory", labelKey: "separateTheory", price: config.separate.theory });
-        componentIds.push("separate:theory");
-        total += config.separate.theory;
-      }
+    if (tOpt.id) {
+      const id = `theoryPackage:${tOpt.id}`;
+      lineItems.push({ id, labelKey: "theoryPackage", price: tOpt.price });
+      componentIds.push(id);
+      total += tOpt.price;
+    } else if (cart.theory) {
+      lineItems.push({ id: "separate:theory", labelKey: "separateTheory", price: config.separate.theory });
+      componentIds.push("separate:theory");
+      total += config.separate.theory;
+    }
 
-      for (const pkgId of pCombo.ids) {
-        const pkg = config.practicePackages.find((p) => p.id === pkgId)!;
-        const id = `practicePackage:${pkgId}`;
-        lineItems.push({ id, labelKey: "practicePackage", price: pkg.price });
-        componentIds.push(id);
-        total += pkg.price;
-      }
+    if (remainingHours > 0) {
+      const price = remainingHours * hourPrice;
+      lineItems.push({ id: "extraHours", labelKey: "extraHours", price });
+      componentIds.push("extraHours");
+      total += price;
+    }
 
-      if (remainingHours > 0) {
-        const price = remainingHours * hourPrice;
-        lineItems.push({ id: "extraHours", labelKey: "extraHours", price });
-        componentIds.push("extraHours");
-        total += price;
-      }
+    if (cart.pdd && !tOpt.includesPdd) {
+      lineItems.push({ id: "separate:pdd", labelKey: "separatePdd", price: config.separate.pdd });
+      componentIds.push("separate:pdd");
+      total += config.separate.pdd;
+    }
 
-      if (cart.pdd && !tOpt.includesPdd) {
-        lineItems.push({ id: "separate:pdd", labelKey: "separatePdd", price: config.separate.pdd });
-        componentIds.push("separate:pdd");
-        total += config.separate.pdd;
-      }
+    if (cart.med073 && !tOpt.includesMed073) {
+      lineItems.push({ id: "separate:med073", labelKey: "separateMed073", price: config.separate.med073 });
+      componentIds.push("separate:med073");
+      total += config.separate.med073;
+    }
 
-      if (cart.med073 && !tOpt.includesMed073) {
-        lineItems.push({ id: "separate:med073", labelKey: "separateMed073", price: config.separate.med073 });
-        componentIds.push("separate:med073");
-        total += config.separate.med073;
-      }
+    const candidate: Candidate = { total, componentIds, lineItems, actualHours, coveredHours, remainingHours, matchedPackageId: singleNamedMatch(componentIds) };
 
-      const candidate: Candidate = {
-        total,
-        componentIds,
-        lineItems,
-        actualHours,
-        coveredHours,
-        remainingHours,
-        matchedPackageId: singleNamedMatch(componentIds),
-      };
-
-      if (best === null || candidate.total < best.total || (candidate.total === best.total && isBetterTie(candidate, best))) {
-        best = candidate;
-      }
+    if (best === null || candidate.total < best.total || (candidate.total === best.total && isBetterTie(candidate, best))) {
+      best = candidate;
     }
   }
 
-  // best is always set: tOptions/pCombos each contain at least one (empty) option.
+  // best is always set: tOptions contains at least the "no package" option.
   const winner = best as Candidate;
 
   return {

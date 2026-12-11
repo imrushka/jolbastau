@@ -12,9 +12,10 @@ import type { CartContents } from "@/lib/sim/types";
 
 const CARD_WIDTH = 540;
 const CARD_GAP = 600;
-const SLOTS = [...SIM_CONFIG.theoryPackages.map((p) => p.id), CUSTOM_SLOT];
+// Both formats have the same package names, so the cards keep their places when the format is switched.
+const SLOTS = [...SIM_CONFIG.packages.offline.map((p) => p.id), CUSTOM_SLOT];
 /** Hour blocks always show at least this many slots, so packages compare at a glance. */
-const HOUR_SCALE = Math.max(...SIM_CONFIG.theoryPackages.map((p) => p.hours));
+const HOUR_SCALE = Math.max(...Object.values(SIM_CONFIG.packages).flat().map((p) => p.hours));
 
 /**
  * Position of card `i` relative to the selected card on a circular track: 0 = front,
@@ -39,7 +40,8 @@ export function Roulette() {
   const step = (delta: 1 | -1) => select(SLOTS[(activeIndex + delta + SLOTS.length) % SLOTS.length]);
 
   const customContents: CartContents = cart.customDraft ?? { theory: cart.theory, med073: cart.med073, pdd: cart.pdd, hours: cart.hours };
-  const customResult = computePrice(customContents, SIM_CONFIG);
+  const customResult = computePrice(customContents, SIM_CONFIG, cart.format);
+  const theoryLabel = cart.format === "online" ? s.theoryOnline : s.theoryFull;
 
   return (
     <div className="flex w-full flex-col items-center">
@@ -55,7 +57,7 @@ export function Roulette() {
           const front = offset === 0;
           const parked = Math.abs(offset) > 1;
           const isCustom = id === CUSTOM_SLOT;
-          const pkg = SIM_CONFIG.theoryPackages.find((p) => p.id === id);
+          const pkg = SIM_CONFIG.packages[cart.format].find((p) => p.id === id);
 
           const contents: CartContents = isCustom
             ? customContents
@@ -96,16 +98,16 @@ export function Roulette() {
 
                 {isCustom ? (
                   <>
-                    <CustomChecklist contents={customContents} />
+                    <CustomChecklist contents={customContents} theoryLabel={theoryLabel} />
                     {front && <SameAsPackage contents={customContents} onChoose={select} />}
                   </>
                 ) : (
                   <ul className="mt-5 flex flex-col gap-2.5">
-                    <Feature on={contents.theory}>{s.theoryFull}</Feature>
-                    <Feature on>{`${contents.hours} ${s.hoursWord[pluralForm(contents.hours)]} ${s.driving}`}</Feature>
+                    <Feature on={contents.theory}>{theoryLabel}</Feature>
+                    <Feature on={contents.hours > 0}>{contents.hours > 0 ? `${contents.hours} ${s.hoursWord[pluralForm(contents.hours)]} ${s.driving}` : s.noDriving}</Feature>
                     <Feature on={contents.pdd}>{s.pdd}</Feature>
                     <Feature on={contents.med073}>{s.med073}</Feature>
-                    <Feature on>{s.autodrom}</Feature>
+                    <Feature on={contents.hours > 0}>{s.autodrom}</Feature>
                   </ul>
                 )}
 
@@ -212,8 +214,9 @@ function Feature({ on, children }: { on: boolean; children: React.ReactNode }) {
 /** When the custom set is exactly a ready package, point the customer to that package. */
 function SameAsPackage({ contents, onChoose }: { contents: CartContents; onChoose: (id: string) => void }) {
   const { t } = useSimLang();
+  const { cart } = useSimState();
   const s = t.calculator.cart;
-  const match = SIM_CONFIG.theoryPackages.find(
+  const match = SIM_CONFIG.packages[cart.format].find(
     (p) =>
       p.hours === contents.hours &&
       p.includes.includes("theory") === contents.theory &&
@@ -241,7 +244,7 @@ function SameAsPackage({ contents, onChoose }: { contents: CartContents; onChoos
 }
 
 /** The only place the interactive cart-builder appears — inside the Custom card. */
-function CustomChecklist({ contents }: { contents: CartContents }) {
+function CustomChecklist({ contents, theoryLabel }: { contents: CartContents; theoryLabel: string }) {
   const dispatch = useSimDispatch();
   const { t } = useSimLang();
   const s = t.calculator.cart;
@@ -249,7 +252,7 @@ function CustomChecklist({ contents }: { contents: CartContents }) {
 
   return (
     <div className="mt-4 flex flex-col gap-2">
-      <Check2 checked={contents.theory} onChange={(v) => update({ theory: v })} label={s.theoryFull} />
+      <Check2 checked={contents.theory} onChange={(v) => update({ theory: v })} label={theoryLabel} />
       <Check2 checked={contents.pdd} onChange={(v) => update({ pdd: v })} label={s.pdd} />
       <Check2 checked={contents.med073} onChange={(v) => update({ med073: v })} label={s.med073} />
 

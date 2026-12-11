@@ -5,15 +5,12 @@ import { useSimDispatch, useSimState } from "../../state/sim-context";
 import { useSimLang } from "../../state/use-sim-lang";
 import { SIM_CONFIG } from "@/lib/sim/config";
 import { computePrice } from "@/lib/sim/pricing";
+import { CUSTOM_SLOT } from "@/lib/sim/reducer";
 import { Roulette } from "../../components/ui/Roulette";
 import { text } from "../../styles";
 
-function packageTitle(
-  id: string,
-  mode: "theoryPackage" | "practicePackage",
-  t: ReturnType<typeof useSimLang>["t"],
-): string {
-  const group = mode === "theoryPackage" ? t.calculator.packages.theory : t.calculator.packages.practice;
+function packageTitle(id: string, t: ReturnType<typeof useSimLang>["t"]): string {
+  const group = t.calculator.packages.theory;
   return group[id as keyof typeof group]?.title ?? id;
 }
 
@@ -23,21 +20,37 @@ export function Cart() {
   const { t } = useSimLang();
   const s = t.calculator.cart;
 
-  const result = computePrice(cart, SIM_CONFIG);
+  const packages = SIM_CONFIG.packages[cart.format];
+  const result = computePrice(cart, SIM_CONFIG, cart.format);
   const lowHours =
     answers.experience === "none" && cart.hours > 0 && cart.hours < SIM_CONFIG.lowHoursWarning.ifNoExperienceBelow;
-  const theoryOnlyUpsell = cart.theory && cart.hours === 0;
+  // A ready package without driving (online «Старт»): point to the nearest package that has it.
+  const withDriving = packages.find((p) => p.hours > 0);
+  const noDriving = cart.slot !== CUSTOM_SLOT && cart.hours === 0 && !!withDriving;
+  // Building a custom set with theory only: the first package may add driving for a little more.
+  const first = packages[0];
+  const theoryOnlyUpsell = cart.slot === CUSTOM_SLOT && cart.theory && cart.hours === 0 && first.hours > 0 && first.price > SIM_CONFIG.separate.theory;
   const betterPackage = result.matchedPackageId !== "custom" && result.actualHours > cart.hours;
-  const startTheory = SIM_CONFIG.theoryPackages.find((p) => p.id === "start")!;
-  const bumpItem = result.lineItems.find(
-    (li) => li.labelKey === "theoryPackage" || li.labelKey === "practicePackage",
-  );
+  const bumpItem = result.lineItems.find((li) => li.labelKey === "theoryPackage");
 
   return (
     <div className="flex h-full flex-col gap-5 overflow-hidden">
       <div className="flex items-center justify-between">
         <h2 className={text.label}>{s.title}</h2>
-        <PayPill />
+        <Pill
+          value={cart.format}
+          onChange={(format) => dispatch({ type: "SET_FORMAT", format })}
+          options={[{ value: "offline", label: s.formatOffline }, { value: "online", label: s.formatOnline }]}
+          color="#4FCB73"
+          activeText="text-[#0B3D1F]"
+        />
+        <Pill
+          value={cart.payToday}
+          onChange={(payToday) => dispatch({ type: "SET_PAY_TODAY", payToday })}
+          options={[{ value: true, label: s.payTodayShort }, { value: false, label: s.payLaterShort }]}
+          color="#F0B429"
+          activeText="text-[#3d2a00]"
+        />
       </div>
 
       <div className="flex min-h-0 flex-1 items-center">
@@ -54,14 +67,21 @@ export function Cart() {
           </Hint>
         )}
 
+        {noDriving && withDriving && (
+          <Hint tone="warn">
+            <span>{s.noDrivingHint.replace("{name}", packageTitle(withDriving.id, t)).replace("{hours}", String(withDriving.hours))}</span>
+            <HintButton onClick={() => dispatch({ type: "SELECT_SLOT", slot: withDriving.id })}>{s.choose.replace("{name}", packageTitle(withDriving.id, t))}</HintButton>
+          </Hint>
+        )}
+
         {theoryOnlyUpsell && (
           <Hint tone="neutral">
             <span>
               {s.theoryOnlyHint
-                .replace("{price}", (startTheory.price - SIM_CONFIG.separate.theory).toLocaleString("ru-RU"))
-                .replace("{hours}", String(startTheory.hours))}
+                .replace("{price}", (first.price - SIM_CONFIG.separate.theory).toLocaleString("ru-RU"))
+                .replace("{hours}", String(first.hours))}
             </span>
-            <HintButton onClick={() => dispatch({ type: "SELECT_SLOT", slot: "start" })}>{s.add}</HintButton>
+            <HintButton onClick={() => dispatch({ type: "SELECT_SLOT", slot: first.id })}>{s.add}</HintButton>
           </Hint>
         )}
 
@@ -69,7 +89,7 @@ export function Cart() {
           <Hint tone="good">
             <span>
               {s.betterPackage
-                .replace("{name}", packageTitle(bumpItem.id.split(":")[1], bumpItem.labelKey as "theoryPackage" | "practicePackage", t))
+                .replace("{name}", packageTitle(bumpItem.id.split(":")[1], t))
                 .replace("{hours}", String(result.actualHours))
                 .replace("{price}", bumpItem.price.toLocaleString("ru-RU"))
                 .replace("{reqHours}", String(cart.hours))
@@ -82,37 +102,30 @@ export function Cart() {
   );
 }
 
-/** Both choices always visible; a gold highlight slides under the active one. */
-function PayPill() {
-  const { cart } = useSimState();
-  const dispatch = useSimDispatch();
-  const { t } = useSimLang();
-  const s = t.calculator.cart;
-  const options = [
-    { value: true, label: s.payTodayShort },
-    { value: false, label: s.payLaterShort },
-  ];
-
+/** A two-way switch: both choices always visible, a coloured highlight slides under the active one. */
+function Pill<T extends string | boolean>({ value, onChange, options, color, activeText }: {
+  value: T; onChange: (v: T) => void; options: [{ value: T; label: string }, { value: T; label: string }]; color: string; activeText: string;
+}) {
+  const firstActive = value === options[0].value;
   return (
     <div className="relative grid grid-cols-2 rounded-full border border-black/10 bg-[#F6F8F7] p-1">
       <motion.span
         aria-hidden
-        className="absolute bottom-1 top-1 w-[calc(50%-4px)] rounded-full bg-[#F0B429] shadow-sm"
+        className="absolute bottom-1 top-1 w-[calc(50%-4px)] rounded-full shadow-sm"
+        style={{ backgroundColor: color }}
         initial={false}
-        animate={{ left: cart.payToday ? 4 : "calc(50% + 0px)" }}
+        animate={{ left: firstActive ? 4 : "calc(50% + 0px)" }}
         transition={{ type: "spring", stiffness: 420, damping: 34 }}
       />
       {options.map((o) => {
-        const active = cart.payToday === o.value;
+        const active = value === o.value;
         return (
           <button
             key={String(o.value)}
             type="button"
             aria-pressed={active}
-            onClick={() => dispatch({ type: "SET_PAY_TODAY", payToday: o.value })}
-            className={`relative z-10 min-w-[170px] rounded-full px-6 py-2.5 text-[17px] font-semibold transition-colors ${
-              active ? "text-[#3d2a00]" : "text-[#10231A]/55 hover:text-[#10231A]"
-            }`}
+            onClick={() => onChange(o.value)}
+            className={`relative z-10 min-w-[170px] rounded-full px-6 py-2.5 text-[17px] font-semibold transition-colors ${active ? activeText : "text-[#10231A]/55 hover:text-[#10231A]"}`}
           >
             {o.label}
           </button>

@@ -17,17 +17,20 @@ export const SIM_CONFIG: SimConfig = {
     hour: 10000,
   },
 
-  theoryPackages: [
-    { id: "start", price: 59900, hours: 3, includes: ["theory"] },
-    { id: "comfort", price: 99900, hours: 5, includes: ["theory", "pdd", "med073"], badge: "best" },
-    { id: "premium", price: 119900, hours: 7, includes: ["theory", "pdd", "med073"] },
-  ],
-
-  practicePackages: [
-    { id: "start", price: 40000, hours: 3, paidHours: 3, giftHours: 0 },
-    { id: "comfort", price: 50000, hours: 6, paidHours: 5, giftHours: 1, badge: "best" },
-    { id: "premium", price: 90000, hours: 9, paidHours: 7, giftHours: 2 },
-  ],
+  // Offline = theory in class, online = theory online. Same three package names on both sides.
+  // `hours` is driving hours; free entry to the driving ground is shown whenever a package has driving.
+  packages: {
+    offline: [
+      { id: "start", price: 69000, hours: 3, includes: ["theory"] },
+      { id: "comfort", price: 109000, hours: 5, includes: ["theory", "pdd", "med073"], badge: "best" },
+      { id: "premium", price: 129000, hours: 7, includes: ["theory", "pdd", "med073"] },
+    ],
+    online: [
+      { id: "start", price: 45000, hours: 0, includes: ["theory", "pdd", "med073"] },
+      { id: "comfort", price: 89000, hours: 5, includes: ["theory", "pdd", "med073"], badge: "best" },
+      { id: "premium", price: 109000, hours: 7, includes: ["theory", "pdd", "med073"] },
+    ],
+  },
 
   lowHoursWarning: { ifNoExperienceBelow: 3, recommend: 5 },
 
