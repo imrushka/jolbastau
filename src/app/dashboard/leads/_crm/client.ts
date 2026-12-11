@@ -141,22 +141,54 @@ export function fmtPhone(digits: string | null): string {
 /** Message ids are made in the browser so a repeated request can never create a duplicate. */
 export const newId = () => crypto.randomUUID().replace(/-/g, "");
 
-/** A short, quiet "new message" sound. Browsers allow it once the user has clicked anywhere on the page. */
-export function ding() {
+let audio: AudioContext | null = null;
+let lastDing = 0;
+
+function audioCtx(): AudioContext | null {
   try {
     const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    const ctx = new Ctx();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(880, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(1320, ctx.currentTime + 0.12);
-    gain.gain.setValueAtTime(0.08, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.35);
-    osc.connect(gain).connect(ctx.destination);
-    osc.start();
-    osc.stop(ctx.currentTime + 0.36);
-    osc.onended = () => void ctx.close();
+    audio ??= new Ctx();
+    // Browsers keep sound off until the first click or key press on the page.
+    if (audio.state === "suspended") void audio.resume().catch(() => {});
+    return audio;
+  } catch {
+    return null;
+  }
+}
+
+if (typeof window !== "undefined") {
+  const unlock = () => void audioCtx();
+  window.addEventListener("pointerdown", unlock, { passive: true });
+  window.addEventListener("keydown", unlock, { passive: true });
+}
+
+/** The "new message" sound: a loud three-note chime, pitched where laptop speakers and ears are strongest. */
+export function ding() {
+  const ctx = audioCtx();
+  if (!ctx) return;
+  const nowMs = Date.now();
+  if (nowMs - lastDing < 1500) return; // a burst of messages rings once
+  lastDing = nowMs;
+  try {
+    const out = ctx.createDynamicsCompressor(); // keeps the peaks from crackling
+    out.connect(ctx.destination);
+    const t0 = ctx.currentTime + 0.02;
+    [1046.5, 1318.5, 1568].forEach((freq, i) => {
+      const at = t0 + i * 0.16;
+      const last = i === 2;
+      for (const [mult, level] of [[1, 0.6], [2, 0.18]] as const) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = mult === 1 ? "triangle" : "sine";
+        osc.frequency.setValueAtTime(freq * mult, at);
+        gain.gain.setValueAtTime(0.0001, at);
+        gain.gain.exponentialRampToValueAtTime(level, at + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, at + (last ? 0.9 : 0.35));
+        osc.connect(gain).connect(out);
+        osc.start(at);
+        osc.stop(at + (last ? 0.95 : 0.4));
+      }
+    });
   } catch { /* no sound is fine */ }
 }
 

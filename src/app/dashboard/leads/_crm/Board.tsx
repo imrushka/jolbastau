@@ -112,14 +112,16 @@ export function Board() {
     }
   };
 
-  const active = board?.stages.filter((s) => s.kind === "INBOX" || s.kind === "OPEN") ?? [];
+  // As in amo: «активные» are deals a manager has taken on; unsorted requests are counted apart, closed ones not at all.
+  const active = board?.stages.filter((s) => s.kind === "OPEN") ?? [];
   const total = active.reduce((n, s) => n + s.count, 0);
   const sum = active.reduce((n, s) => n + s.sum, 0);
+  const unsorted = board?.stages.filter((s) => s.kind === "INBOX").reduce((n, s) => n + s.count, 0) ?? 0;
 
   return (
     <>
       <CrmBar>
-        {board && <span className="hidden text-xs text-gray-500 lg:inline">В работе: {total} · {money(sum)}</span>}
+        {board && <span className="hidden text-xs text-gray-500 lg:inline">Активных сделок: {total} · {money(sum)}{unsorted > 0 ? ` · неразобранных: ${unsorted}` : ""}</span>}
         <label className="relative">
           <Search size={15} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400" />
           <input

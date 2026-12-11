@@ -7,6 +7,7 @@ import { useMeta } from "./client";
 const TABS = [
   { href: "/dashboard/leads", label: "Воронка" },
   { href: "/dashboard/leads/chats", label: "Чаты" },
+  { href: "/dashboard/leads/tasks", label: "Задачи" },
   { href: "/dashboard/leads/settings", label: "Настройки" },
 ];
 

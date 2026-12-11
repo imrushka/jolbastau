@@ -78,3 +78,18 @@ export interface ChatRowDTO extends ChatSummary {
   /** Set when the row matched a search by message text. */
   snippet?: string | null;
 }
+
+/** One unfinished follow-up in the «Задачи» view, with the deal it belongs to. */
+export interface TaskRowDTO {
+  id: string;
+  text: string;
+  dueAt: string;
+  assigneeId: string | null;
+  assigneeName: string | null;
+  leadId: string;
+  leadNumber: number;
+  leadName: string;
+  contactName: string;
+  stageName: string;
+  stageColor: string;
+}

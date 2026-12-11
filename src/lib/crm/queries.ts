@@ -1,6 +1,6 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
-import type { BoardDTO, ChatRowDTO, LeadCardDTO, LeadFullDTO, MessageDTO, MsgStatus } from "./dto";
+import type { BoardDTO, ChatRowDTO, LeadCardDTO, LeadFullDTO, MessageDTO, MsgStatus, TaskRowDTO } from "./dto";
 import { normalizePhone } from "./phone";
 import { getSettings } from "./settings";
 
@@ -183,4 +183,25 @@ function excerpt(text: string, term: string): string {
   const i = flat.toLowerCase().indexOf(term.toLowerCase());
   const from = Math.max(0, i - 30);
   return (from > 0 ? "…" : "") + flat.slice(from, from + 110);
+}
+
+export const MAX_TASKS = 1000;
+
+/** Unfinished follow-ups on every deal, soonest first. */
+export async function getOpenTasks(): Promise<TaskRowDTO[]> {
+  const rows = await prisma.leadTask.findMany({
+    where: { doneAt: null },
+    orderBy: [{ dueAt: "asc" }, { id: "asc" }],
+    take: MAX_TASKS,
+    include: {
+      assignee: { select: { name: true, email: true } },
+      lead: { select: { id: true, number: true, name: true, contact: { select: { name: true } }, stage: { select: { name: true, color: true } } } },
+    },
+  });
+  return rows.map((t) => ({
+    id: t.id, text: t.text, dueAt: t.dueAt.toISOString(),
+    assigneeId: t.assigneeId, assigneeName: t.assignee ? (t.assignee.name ?? t.assignee.email) : null,
+    leadId: t.lead.id, leadNumber: t.lead.number, leadName: t.lead.name, contactName: t.lead.contact.name,
+    stageName: t.lead.stage.name, stageColor: t.lead.stage.color,
+  }));
 }
