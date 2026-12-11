@@ -55,7 +55,7 @@ export async function queueMessage(m: NewMessage): Promise<void> {
     });
     await tx.contact.update({
       where: { id: contact.id },
-      data: { lastMessageAt: now, lastMessageText: preview({ type, text, fileName: m.fileName }), lastMessageOut: true, lastMessageStatus: "QUEUED", unread: 0 },
+      data: { lastMessageAt: now, lastMessageText: preview({ type, text, fileName: m.fileName }), lastMessageOut: true, lastMessageStatus: "QUEUED", unread: 0, attentionAt: null },
     });
     const leadId = await acceptOnReply(tx, contact.id, m.authorId);
     return { leadId };

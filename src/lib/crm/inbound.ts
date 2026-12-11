@@ -105,8 +105,16 @@ async function handleMessage(m: WzMessage, channelId: string | null): Promise<Cr
 
     const lead = await findOpenLead(tx, contact.id);
     if (!lead) {
-      const created = await createInboxLead(tx, contact, out ? "Первое сообщение клиенту в WhatsApp" : "Клиент написал в WhatsApp");
-      return { kind: "message", contactId: contact.id, leadId: created.id, inbound: !out } satisfies CrmEvent;
+      const closed = await tx.lead.findFirst({ where: { contactId: contact.id }, orderBy: { createdAt: "desc" }, select: { id: true } });
+      if (!closed) {
+        const created = await createInboxLead(tx, contact, out ? "Первое сообщение клиенту в WhatsApp" : "Клиент написал в WhatsApp");
+        return { kind: "message", contactId: contact.id, leadId: created.id, inbound: !out } satisfies CrmEvent;
+      }
+      // Every deal of this client is closed. No new deal by itself: the closed one shows up in «Неразобранное»
+      // until a manager answers, dismisses it, or presses «Новая сделка».
+      await tx.contact.update({ where: { id: contact.id }, data: { attentionAt: out ? null : new Date() } });
+      await tx.lead.update({ where: { id: closed.id }, data: { activityAt: new Date() } });
+      return { kind: "message", contactId: contact.id, leadId: closed.id, inbound: !out } satisfies CrmEvent;
     }
     await tx.lead.update({ where: { id: lead.id }, data: { activityAt: new Date() } });
     return { kind: "message", contactId: contact.id, leadId: lead.id, inbound: !out } satisfies CrmEvent;

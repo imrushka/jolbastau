@@ -56,6 +56,22 @@ export function stageLeads(stageId: string, q: string, skip = 0) {
   });
 }
 
+/** Closed deals whose client has written again and is still waiting: shown on top of «Неразобранное». */
+async function returnedCards(q: string): Promise<LeadCardDTO[]> {
+  const rows = await prisma.lead.findMany({
+    where: { AND: [{ contact: { attentionAt: { not: null } } }, leadSearch(q)] },
+    orderBy: { createdAt: "desc" },
+    take: 300,
+    include: { ...cardInclude, stage: { select: { kind: true, name: true } }, contact: { select: { ...cardInclude.contact.select, attentionAt: true } } },
+  });
+  const latest = new Map<string, (typeof rows)[number]>();
+  for (const r of rows) if (!latest.has(r.contactId)) latest.set(r.contactId, r);
+  return [...latest.values()]
+    .filter((r) => r.stage.kind === "WON" || r.stage.kind === "LOST")
+    .sort((a, b) => b.contact.attentionAt!.getTime() - a.contact.attentionAt!.getTime())
+    .map((r) => ({ ...toCard(r), returned: { kind: r.stage.kind as "WON" | "LOST", stageName: r.stage.name } }));
+}
+
 export async function getBoard(q: string, me: { id: string; name: string }): Promise<BoardDTO> {
   const where = leadSearch(q);
   const [stages, totals, reasons, users] = await Promise.all([
@@ -64,14 +80,15 @@ export async function getBoard(q: string, me: { id: string; name: string }): Pro
     prisma.lossReason.findMany({ where: { archived: false }, orderBy: { position: "asc" }, select: { id: true, name: true } }),
     prisma.user.findMany({ where: { role: { in: ["ADMIN", "SALES"] } }, orderBy: { name: "asc" }, select: { id: true, name: true, email: true } }),
   ]);
-  const lists = await Promise.all(stages.map((s) => stageLeads(s.id, q)));
+  const [lists, returned] = await Promise.all([Promise.all(stages.map((s) => stageLeads(s.id, q))), returnedCards(q)]);
   const byStage = new Map(totals.map((t) => [t.stageId, t]));
+  const extra = (kind: string) => (kind === "INBOX" ? returned : []);
   return {
     stages: stages.map((s, i) => ({
       id: s.id, name: s.name, color: s.color, kind: s.kind, position: s.position,
-      count: byStage.get(s.id)?._count._all ?? 0,
+      count: (byStage.get(s.id)?._count._all ?? 0) + extra(s.kind).length,
       sum: byStage.get(s.id)?._sum.budget ?? 0,
-      leads: lists[i].slice(0, PAGE_LEADS).map(toCard),
+      leads: [...extra(s.kind), ...lists[i].slice(0, PAGE_LEADS).map(toCard)],
       hasMore: lists[i].length > PAGE_LEADS,
     })),
     reasons,
@@ -125,13 +142,14 @@ export async function getLead(id: string): Promise<LeadFullDTO | null> {
     },
     contact: {
       id: lead.contact.id, name: lead.contact.name, phone: lead.contact.phone, chatType: lead.contact.chatType,
-      lastInboundAt: lead.contact.lastInboundAt?.toISOString() ?? null, studentId: lead.contact.studentId, unread: lead.contact.unread,
+      lastInboundAt: lead.contact.lastInboundAt?.toISOString() ?? null, studentId: lead.contact.studentId, unread: lead.contact.unread, attention: lead.contact.attentionAt != null,
     },
     events: lead.events.map((e) => ({ id: e.id, kind: e.kind, text: e.text, authorName: e.author?.name ?? null, createdAt: e.createdAt.toISOString() })),
     tasks: lead.tasks.map((t) => ({ id: t.id, text: t.text, dueAt: t.dueAt.toISOString(), doneAt: t.doneAt?.toISOString() ?? null, result: t.result, assigneeName: t.assignee?.name ?? null })),
     messages: page.messages,
     hasMoreMessages: page.hasMore,
     otherLeads: others.map((o) => ({ id: o.id, number: o.number, name: o.name, stageName: o.stage.name, closed: o.closedAt != null })),
+    canRenew: lead.closedAt != null && others.every((o) => o.closedAt != null),
     connected: !!(settings.apiKey && settings.channelId),
   };
 }

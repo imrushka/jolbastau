@@ -413,6 +413,8 @@ model Contact {
   unread            Int            @default(0)
   /// Last message from the client: WhatsApp Business only allows free-form replies for 24 h after it.
   lastInboundAt     DateTime?
+  /// Set when a client with only closed deals writes: their card shows in «Неразобранное» until answered or dismissed.
+  attentionAt       DateTime?
 
   /// Id in amoCRM for imported records; lets the import be re-run without duplicates.
   amoId Int? @unique
@@ -423,6 +425,7 @@ model Contact {
   createdAt DateTime @default(now())
 
   @@unique([chatType, chatId])
+  @@index([attentionAt])
   @@index([lastMessageAt(sort: Desc)])
 }
 

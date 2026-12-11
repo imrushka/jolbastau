@@ -162,7 +162,7 @@ if (typeof window !== "undefined") {
   window.addEventListener("keydown", unlock, { passive: true });
 }
 
-/** The "new message" sound: a soft two-note bell — pure tones with a gentle attack, clear without being harsh. */
+/** The "new message" sound: two low, rounded notes that fade quickly — noticeable, but not ringing. */
 export function ding() {
   const ctx = audioCtx();
   if (!ctx) return;
@@ -171,11 +171,13 @@ export function ding() {
   lastDing = nowMs;
   try {
     const t0 = ctx.currentTime + 0.02;
-    // [frequency, start, peak level, length]: two notes, each with a faint octave above for a bell colour.
-    const tones: [number, number, number, number][] = [
-      [783.99, 0, 0.3, 0.55], [1567.98, 0, 0.05, 0.3],
-      [1046.5, 0.17, 0.3, 0.9], [2093, 0.17, 0.04, 0.4],
-    ];
+    // A low-pass filter takes the bright edge off; pure tones only, no overtones.
+    const soft = ctx.createBiquadFilter();
+    soft.type = "lowpass";
+    soft.frequency.value = 1400;
+    soft.connect(ctx.destination);
+    // [frequency, start, peak level, length]
+    const tones: [number, number, number, number][] = [[523.25, 0, 0.42, 0.32], [659.25, 0.15, 0.42, 0.5]];
     for (const [freq, start, level, length] of tones) {
       const at = t0 + start;
       const osc = ctx.createOscillator();
@@ -183,10 +185,10 @@ export function ding() {
       osc.type = "sine";
       osc.frequency.setValueAtTime(freq, at);
       gain.gain.setValueAtTime(0, at);
-      gain.gain.linearRampToValueAtTime(level, at + 0.025);
+      gain.gain.linearRampToValueAtTime(level, at + 0.04);
       gain.gain.exponentialRampToValueAtTime(0.0005, at + length);
       gain.gain.linearRampToValueAtTime(0, at + length + 0.03);
-      osc.connect(gain).connect(ctx.destination);
+      osc.connect(gain).connect(soft);
       osc.start(at);
       osc.stop(at + length + 0.05);
     }

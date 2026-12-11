@@ -311,6 +311,25 @@ function Info({ data, meta, patch, act, onOpenLead, onClose, onGone, error }: {
           >
             {meta.stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
           </select>
+          {data.canRenew && (
+            <div className={`mt-2 rounded-xl p-2.5 ${contact.attention ? "bg-amber-50 ring-1 ring-amber-200" : "bg-gray-50 ring-1 ring-gray-200"}`}>
+              <p className="text-xs text-gray-700">{contact.attention ? "Клиент написал после закрытия сделки." : "Сделка закрыта."} Если это новая продажа — начните новую сделку, эта останется в истории.</p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => void act(async () => { const r = await api<{ id: string }>(`/api/crm/leads/${lead.id}/renew`, { method: "POST" }); onOpenLead(r.id); })}
+                  className="rounded-lg bg-gray-900 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-gray-800"
+                >
+                  + Новая сделка
+                </button>
+                {contact.attention && (
+                  <button type="button" onClick={() => void act(() => api(`/api/crm/chats/${contact.id}/dismiss`, { method: "POST" }))} className="rounded-lg bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 ring-1 ring-gray-300 hover:ring-gray-900">
+                    Не требует ответа
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
           {stage?.kind === "LOST" && !askReason && (
             <button type="button" onClick={() => setAskReason(lead.stageId)} className="mt-1 text-xs text-gray-600 underline">
               Причина: {reason?.name ?? "не указана"}

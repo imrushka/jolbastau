@@ -37,6 +37,8 @@ export interface LeadCardDTO {
   tags: string[];
   /** Earliest unfinished follow-up; null = no task. */
   nextTaskAt: string | null;
+  /** Set on a card shown in «Неразобранное» for a closed deal whose client has written again. */
+  returned?: { kind: "WON" | "LOST"; stageName: string } | null;
   contact: { id: string; name: string; phone: string | null } & ChatSummary;
 }
 
@@ -57,13 +59,15 @@ export interface LeadFullDTO {
     id: string; number: number; name: string; budget: number; tags: string[]; stageId: string;
     responsibleId: string | null; lossReasonId: string | null; closedAt: string | null; createdAt: string;
   };
-  contact: { id: string; name: string; phone: string | null; chatType: string; lastInboundAt: string | null; studentId: string | null; unread: number };
+  contact: { id: string; name: string; phone: string | null; chatType: string; lastInboundAt: string | null; studentId: string | null; unread: number; /** A closed client wrote and nobody has answered or dismissed it yet. */ attention: boolean };
   events: LeadEventDTO[];
   tasks: LeadTaskDTO[];
   messages: MessageDTO[];
   hasMoreMessages: boolean;
   /** The same client's other deals. */
   otherLeads: { id: string; number: number; name: string; stageName: string; closed: boolean }[];
+  /** This deal is closed and the client has no open one: «Новая сделка» is offered. */
+  canRenew: boolean;
   /** False until Wazzup is connected in the settings. */
   connected: boolean;
 }

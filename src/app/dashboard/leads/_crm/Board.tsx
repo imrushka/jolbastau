@@ -98,14 +98,14 @@ export function Board() {
     const lead = dragging;
     setDragging(null);
     setOver(null);
-    if (!lead || lead.stageId === stage.id) return;
+    if (!lead || lead.returned || lead.stageId === stage.id) return;
     if (stage.kind === "LOST") setLostDrop({ lead, stageId: stage.id });
     else void move(lead, stage.id);
   };
 
   const loadMore = async (stage: BoardStageDTO) => {
     try {
-      const more = await api<{ leads: LeadCardDTO[]; hasMore: boolean }>(`/api/crm/board/more?stageId=${stage.id}&skip=${stage.leads.length}&q=${encodeURIComponent(query.current)}`);
+      const more = await api<{ leads: LeadCardDTO[]; hasMore: boolean }>(`/api/crm/board/more?stageId=${stage.id}&skip=${stage.leads.filter((l) => !l.returned).length}&q=${encodeURIComponent(query.current)}`);
       setBoard((b) => b && { ...b, stages: b.stages.map((s) => (s.id === stage.id ? { ...s, leads: [...s.leads, ...more.leads.filter((l) => !s.leads.some((x) => x.id === l.id))], hasMore: more.hasMore } : s)) });
     } catch (e) {
       setError((e as Error).message);
@@ -154,7 +154,7 @@ export function Board() {
             </header>
             <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-4 pt-2">
               {stage.leads.map((lead) => (
-                <Card key={lead.id} lead={lead} selected={open === lead.id} showTask={stage.kind === "OPEN"} now={now} onOpen={setOpen} onDrag={setDragging} />
+                <Card key={lead.returned ? `r-${lead.id}` : lead.id} lead={lead} selected={open === lead.id} showTask={stage.kind === "OPEN"} now={now} onOpen={setOpen} onDrag={setDragging} />
               ))}
               {stage.hasMore && (
                 <button type="button" onClick={() => void loadMore(stage)} className="w-full rounded-lg py-1.5 text-xs font-medium text-gray-500 hover:bg-white hover:text-gray-900">
@@ -216,7 +216,7 @@ const Card = memo(function Card({ lead, selected, showTask, now, onOpen, onDrag 
   const task = lead.nextTaskAt ? new Date(lead.nextTaskAt).getTime() : null;
   return (
     <article
-      draggable
+      draggable={!lead.returned}
       onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", lead.id); onDrag(lead); }}
       onDragEnd={() => onDrag(null)}
       onMouseEnter={() => prefetchLead(lead.id)}
@@ -228,6 +228,11 @@ const Card = memo(function Card({ lead, selected, showTask, now, onOpen, onDrag 
         <span className="shrink-0 text-[11px] text-gray-400">{fmtShort(c.lastMessageAt ?? lead.activityAt)}</span>
       </div>
       <p className="truncate text-xs text-gray-500">{c.name !== lead.name ? `${c.name} · ` : ""}{fmtPhone(c.phone)}</p>
+      {lead.returned && (
+        <p className={`mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold ${lead.returned.kind === "WON" ? "bg-emerald-100 text-emerald-800" : "bg-gray-200 text-gray-700"}`} title="Сделка этого клиента закрыта. Откройте карточку, чтобы ответить или начать новую сделку.">
+          Сделка закрыта · {lead.returned.stageName}
+        </p>
+      )}
       {c.lastMessageText && (
         <p className={`mt-1 flex items-center gap-1 text-xs ${c.unread > 0 ? "font-medium text-gray-900" : "text-gray-500"}`}>
           {c.lastMessageOut && (c.lastMessageStatus === "FAILED" ? <AlertCircle size={12} className="shrink-0 text-red-600" /> : <CheckCheck size={12} className={`shrink-0 ${c.lastMessageStatus === "READ" ? "text-sky-500" : "text-gray-400"}`} />)}

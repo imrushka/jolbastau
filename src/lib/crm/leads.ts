@@ -84,3 +84,21 @@ export async function acceptOnReply(tx: Tx, contactId: string, authorId: string 
   if (first) await moveLead(tx, { leadId: lead.id, stageId: first.id, authorId });
   return lead.id;
 }
+
+/**
+ * A new deal for a client who already has closed ones: first working stage (or `stageId`), the author is responsible.
+ * If the client already has an open deal, that one is returned instead — never two open deals at once.
+ */
+export async function startNewDeal(tx: Tx, contact: { id: string; name: string }, o: { authorId?: string | null; why: string; stageId?: string }) {
+  const open = await findOpenLead(tx, contact.id);
+  if (open) return open;
+  const wanted = o.stageId ? await tx.leadStage.findUnique({ where: { id: o.stageId } }) : null;
+  const stage = wanted?.kind === "OPEN" ? wanted : await tx.leadStage.findFirst({ where: { kind: "OPEN" }, orderBy: { position: "asc" } });
+  if (!stage) throw new UserError("В воронке нет рабочих этапов");
+  const previous = await tx.lead.findFirst({ where: { contactId: contact.id }, orderBy: { createdAt: "desc" }, select: { id: true, number: true } });
+  const lead = await tx.lead.create({ data: { name: contact.name, contactId: contact.id, stageId: stage.id, responsibleId: o.authorId ?? null } });
+  await logEvent(tx, lead.id, "CREATED", previous ? `${o.why} (предыдущая сделка: #${previous.number})` : o.why, o.authorId);
+  if (previous) await logEvent(tx, previous.id, "FIELD", `Клиент вернулся: создана новая сделка #${lead.number}`, o.authorId);
+  await tx.contact.update({ where: { id: contact.id }, data: { attentionAt: null } });
+  return lead;
+}

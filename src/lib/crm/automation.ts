@@ -1,7 +1,7 @@
 // Keeps the funnel in step with what happens in the school: a booked trial, a conducted trial, a sale.
 import { prisma } from "@/lib/prisma";
 import { emit } from "./bus";
-import { findOpenLead, logEvent, moveLead } from "./leads";
+import { findOpenLead, logEvent, moveLead, startNewDeal } from "./leads";
 
 type Step =
   | { kind: "trialBooked"; when: string }
@@ -21,9 +21,14 @@ const NOTE = { trialMissed: "Не пришёл на пробный урок", tr
 export async function leadProgress(studentId: string, step: Step, authorId?: string | null): Promise<void> {
   try {
     const leadId = await prisma.$transaction(async (tx) => {
-      const contact = await tx.contact.findUnique({ where: { studentId }, select: { id: true } });
+      const contact = await tx.contact.findUnique({ where: { studentId }, select: { id: true, name: true } });
       if (!contact) return null;
-      const lead = await findOpenLead(tx, contact.id);
+      let lead = await findOpenLead(tx, contact.id);
+      // A client whose deals are all closed is booked for a trial: that is a new sale, so the funnel gets a new deal.
+      if (!lead && step.kind === "trialBooked" && (await tx.lead.count({ where: { contactId: contact.id } })) > 0) {
+        await startNewDeal(tx, contact, { authorId, why: "Клиент снова записан на пробный урок", stageId: TARGET.trialBooked });
+        lead = await findOpenLead(tx, contact.id);
+      }
       if (!lead) return null;
 
       if (step.kind === "sold") {
