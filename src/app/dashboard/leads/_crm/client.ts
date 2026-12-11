@@ -162,7 +162,7 @@ if (typeof window !== "undefined") {
   window.addEventListener("keydown", unlock, { passive: true });
 }
 
-/** The "new message" sound: a loud three-note chime, pitched where laptop speakers and ears are strongest. */
+/** The "new message" sound: a soft two-note bell — pure tones with a gentle attack, clear without being harsh. */
 export function ding() {
   const ctx = audioCtx();
   if (!ctx) return;
@@ -170,25 +170,26 @@ export function ding() {
   if (nowMs - lastDing < 1500) return; // a burst of messages rings once
   lastDing = nowMs;
   try {
-    const out = ctx.createDynamicsCompressor(); // keeps the peaks from crackling
-    out.connect(ctx.destination);
     const t0 = ctx.currentTime + 0.02;
-    [1046.5, 1318.5, 1568].forEach((freq, i) => {
-      const at = t0 + i * 0.16;
-      const last = i === 2;
-      for (const [mult, level] of [[1, 0.6], [2, 0.18]] as const) {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = mult === 1 ? "triangle" : "sine";
-        osc.frequency.setValueAtTime(freq * mult, at);
-        gain.gain.setValueAtTime(0.0001, at);
-        gain.gain.exponentialRampToValueAtTime(level, at + 0.012);
-        gain.gain.exponentialRampToValueAtTime(0.0001, at + (last ? 0.9 : 0.35));
-        osc.connect(gain).connect(out);
-        osc.start(at);
-        osc.stop(at + (last ? 0.95 : 0.4));
-      }
-    });
+    // [frequency, start, peak level, length]: two notes, each with a faint octave above for a bell colour.
+    const tones: [number, number, number, number][] = [
+      [783.99, 0, 0.3, 0.55], [1567.98, 0, 0.05, 0.3],
+      [1046.5, 0.17, 0.3, 0.9], [2093, 0.17, 0.04, 0.4],
+    ];
+    for (const [freq, start, level, length] of tones) {
+      const at = t0 + start;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(freq, at);
+      gain.gain.setValueAtTime(0, at);
+      gain.gain.linearRampToValueAtTime(level, at + 0.025);
+      gain.gain.exponentialRampToValueAtTime(0.0005, at + length);
+      gain.gain.linearRampToValueAtTime(0, at + length + 0.03);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(at);
+      osc.stop(at + length + 0.05);
+    }
   } catch { /* no sound is fine */ }
 }
 
