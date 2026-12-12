@@ -234,7 +234,7 @@ export default async function SchedulePage({ searchParams }: PageProps<"/dashboa
 
       <div className="mt-3 flex flex-wrap gap-4 text-xs text-gray-500">
         <Legend cls="bg-sky-100 border-sky-400">Теория (группа)</Legend>
-        <Legend cls="bg-emerald-100 border-emerald-500">Вождение</Legend>
+        {lessons.some((l) => l.type === "DRIVING") && <Legend cls="bg-emerald-100 border-emerald-500">Вождение</Legend>}
         <Legend cls="bg-violet-100 border-violet-500">Пробное, 30 мин</Legend>
         <Legend cls="bg-gray-100 border-gray-300">Отменено</Legend>
       </div>
