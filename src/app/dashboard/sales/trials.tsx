@@ -140,7 +140,7 @@ export async function Trials({
         >
           {trialRooms.length === 0 || roster.length === 0 ? (
             <div className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
-              {trialRooms.length === 0 && <p>В филиале нет аудиторий для пробных — задайте приоритет аудиториям в <Link href={`/dashboard/branches/${branch.id}`} className="underline">настройках филиала</Link>.</p>}
+              {trialRooms.length === 0 && <p>В филиале нет аудиторий для пробных — добавьте их в список «Где проводить пробные занятия» в <Link href={`/dashboard/branches/${branch.id}`} className="underline">настройках филиала</Link>.</p>}
               {roster.length === 0 && <p>Ни у одного преподавателя нет графика в этом филиале — добавьте окна в карточке <Link href="/dashboard/teachers" className="underline">преподавателя</Link>.</p>}
             </div>
           ) : (
@@ -201,7 +201,7 @@ export async function Trials({
                 <div className="rounded-xl border border-gray-200 px-4 py-3 text-sm">
                   <p className="font-medium">{fmtRange(parseLocal(picked.date, picked.time), new Date(parseLocal(picked.date, picked.time).getTime() + TRIAL_MINUTES * 60_000))}</p>
                   <p className="text-gray-500">
-                    {branch.name} · аудитория: {pickedAvail.roomIds[0] ? `${roomName.get(pickedAvail.roomIds[0])} (по приоритету)` : "нет свободных"}
+                    {branch.name} · аудитория: {pickedAvail.roomIds[0] ? `${roomName.get(pickedAvail.roomIds[0])} (первая свободная из списка)` : "нет свободных"}
                   </p>
                   <Link href={href({})} className="text-xs text-gray-500 underline">Выбрать другое время</Link>
                 </div>
