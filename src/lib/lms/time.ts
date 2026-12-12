@@ -87,6 +87,19 @@ export function isAligned(d: Date): boolean {
   return d.getTime() % (SLOT_MIN * 60_000) === 0; // UTC+5 offset is a whole number of slots
 }
 
+/** Minutes as hours for people: 720 → "12 ч", 90 → "1,5 ч". Time is stored in minutes, shown in hours. */
+export function fmtHours(minutes: number): string {
+  return `${hoursNumber(minutes)} ч`;
+}
+
+/** Just the number of hours, for table cells that already say "часы". */
+export function hoursNumber(minutes: number): string {
+  return (minutes / 60).toLocaleString("ru-RU", { maximumFractionDigits: 2 });
+}
+
+/** Minutes between two moments (lesson length). */
+export const minutesBetween = (a: Date, b: Date) => Math.round((b.getTime() - a.getTime()) / 60_000);
+
 export function minutesToTime(m: number): string {
   return `${pad(Math.floor(m / 60))}:${pad(m % 60)}`;
 }

@@ -4,7 +4,7 @@ import { branchFilter, requireSection, type Viewer } from "@/lib/lms/access";
 import { getBalances } from "@/lib/lms/queries";
 import { hours, monthRange, workload } from "@/lib/lms/payroll";
 import { teacherWarning, TEACHER_WARNING_DAYS } from "@/lib/lms/schedule";
-import { addDays, fmtMoney, fmtRange, fmtTime, parseLocal, todayLocal } from "@/lib/lms/time";
+import { addDays, fmtHours, fmtMoney, fmtRange, fmtTime, parseLocal, todayLocal } from "@/lib/lms/time";
 import { Badge, Card, LESSON_TYPE_LABEL, LESSON_TYPE_TONE, LinkButton, PageHeader, Stat } from "./_ui/ui";
 
 export default async function DashboardHome() {
@@ -38,7 +38,7 @@ export default async function DashboardHome() {
     prisma.payment.aggregate({ where: { cancelledAt: null, createdAt: { gte: month.from, lt: month.to }, sale: salesScope }, _sum: { amount: true }, _count: true }),
     // Students who bought theory but are not in any group right now.
     prisma.student.findMany({
-      where: { sales: { some: { theoryClasses: { gt: 0 }, cancelledAt: null } }, memberships: { none: { leftAt: null } } },
+      where: { sales: { some: { theoryMinutes: { gt: 0 }, cancelledAt: null } }, memberships: { none: { leftAt: null } } },
       select: { id: true, name: true, phone: true },
       take: 50,
     }),
@@ -208,7 +208,7 @@ export default async function DashboardHome() {
                   {waiting.slice(0, 10).map((s) => (
                     <li key={s.id} className="flex justify-between py-2">
                       <Link href={`/dashboard/students/${s.id}`} className="font-medium hover:underline">{s.name}</Link>
-                      <span className="text-xs text-gray-500">теория: {balances.get(s.id)!.theory.remaining}</span>
+                      <span className="text-xs text-gray-500">теория: {fmtHours(balances.get(s.id)!.theory.remaining)}</span>
                     </li>
                   ))}
                 </ul>

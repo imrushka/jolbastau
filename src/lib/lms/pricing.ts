@@ -15,8 +15,6 @@ export interface PricePackage {
 export interface PriceData {
   /** Theory course bought on its own. */
   theory: number;
-  /** Classes the offline theory course gives (0 for online). */
-  theoryLessons: number;
   pdd: number;
   med073: number;
   autodromHour: number;
@@ -38,7 +36,6 @@ export function defaultPrices(online: boolean): PriceData {
   return online
     ? {
         ...base,
-        theoryLessons: 0,
         packages: [
           { id: "start", name: "Онлайн Старт", price: 45000, theory: true, autodromHours: 0, pdd: true, med073: true },
           { id: "comfort", name: "Онлайн Комфорт", price: 89000, theory: true, autodromHours: 5, pdd: true, med073: true },
@@ -48,7 +45,6 @@ export function defaultPrices(online: boolean): PriceData {
       }
     : {
         ...base,
-        theoryLessons: 20,
         packages: [
           { id: "start", name: "Оффлайн Старт", price: 69000, theory: true, autodromHours: 3, pdd: false, med073: false },
           { id: "comfort", name: "Оффлайн Комфорт", price: 109000, theory: true, autodromHours: 5, pdd: true, med073: true },
@@ -85,7 +81,7 @@ export function parsePrices(raw: unknown): PriceData {
     return pack;
   });
   return {
-    theory: num(r.theory, "Теория"), theoryLessons: num(r.theoryLessons, "Занятий в курсе теории", 500),
+    theory: num(r.theory, "Теория"),
     pdd: num(r.pdd, "Тесты ПДД"), med073: num(r.med073, "Справка 073у"),
     autodromHour: num(r.autodromHour, "Час автодрома"), cityHour: num(r.cityHour, "Час по городу"), ownCarHour: num(r.ownCarHour, "Час на своей машине"),
     todayDiscountPct: num(r.todayDiscountPct, "Скидка «сегодня»", 100), packages,

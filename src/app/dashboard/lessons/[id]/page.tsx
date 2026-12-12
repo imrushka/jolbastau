@@ -2,7 +2,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { canManageBranch, requireSection } from "@/lib/lms/access";
-import { fmtDateTime, fmtMoney, fmtRange, fmtTime, localParts } from "@/lib/lms/time";
+import { fmtDateTime, fmtHours, fmtMoney, fmtRange, fmtTime, localParts } from "@/lib/lms/time";
 import { addStudentToLesson, deleteLesson, setLessonStatus, submitCard, updateLesson } from "../../_actions/lessons";
 import { Select } from "../../_ui/controls";
 import { ActionForm, ConfirmButton, SubmitButton } from "../../_ui/form";
@@ -21,6 +21,7 @@ export default async function LessonPage({ params }: PageProps<"/dashboard/lesso
       group: true,
       cardSubmittedBy: { select: { name: true } },
       attendances: { include: { student: true }, orderBy: { student: { name: "asc" } } },
+      changes: { include: { author: { select: { name: true } } }, orderBy: { createdAt: "desc" }, take: 10 },
     },
   });
   if (!lesson) notFound();
@@ -62,7 +63,7 @@ export default async function LessonPage({ params }: PageProps<"/dashboard/lesso
             {cancelled && <Badge tone="red">Отменено</Badge>}
             {lesson.cardSubmittedAt && <Badge tone="green">Проведено</Badge>}
             <span>
-              {fmtRange(lesson.startsAt, lesson.endsAt)} · {minutes} мин · {lesson.branch.name}
+              {fmtRange(lesson.startsAt, lesson.endsAt)} · {minutes < 60 ? `${minutes} мин` : fmtHours(minutes)} · {lesson.branch.name}
               {lesson.room && ` · ${lesson.room.name}`} · {lesson.teacher?.name ?? "преподаватель не назначен"}
             </span>
           </span>
@@ -161,7 +162,10 @@ export default async function LessonPage({ params }: PageProps<"/dashboard/lesso
                   />
                   <RoomField rooms={rooms} value={lesson.roomId} required={lesson.type === "THEORY"} />
                   <Field label="Комментарий"><input name="notes" defaultValue={lesson.notes ?? ""} className={inputCls} /></Field>
-                  <p className="text-xs text-gray-500">Проверяются занятость аудитории, преподавателя и студентов, часы работы филиала и шаг 30 минут.</p>
+                  <p className="text-xs text-gray-500">
+                    Проверяются занятость аудитории, преподавателя и студентов, часы работы филиала и шаг 30 минут.
+                    {lesson.groupId && " Занятие — часть курса группы: удлинить его можно только за счёт часов, которые ещё не стоят в расписании."}
+                  </p>
                   <div><SubmitButton>Сохранить</SubmitButton></div>
                 </ActionForm>
               </Card>
@@ -181,6 +185,19 @@ export default async function LessonPage({ params }: PageProps<"/dashboard/lesso
                     </ActionForm>
                   )}
                 </div>
+                {lesson.groupId && !cancelled && <p className="mt-2 text-xs text-gray-500">При отмене часы занятия возвращаются в курс группы — их можно поставить на другой день.</p>}
+              </Card>
+            )}
+            {lesson.changes.length > 0 && (
+              <Card title="Изменения">
+                <ul className="flex flex-col gap-2 text-sm">
+                  {lesson.changes.map((c) => (
+                    <li key={c.id}>
+                      <p>{c.summary}</p>
+                      <p className="text-xs text-gray-500">{fmtDateTime(c.createdAt)}{c.author?.name && ` · ${c.author.name}`}</p>
+                    </li>
+                  ))}
+                </ul>
               </Card>
             )}
           </div>

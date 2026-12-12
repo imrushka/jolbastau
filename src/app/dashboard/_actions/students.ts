@@ -5,7 +5,8 @@ import { refresh } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireRole } from "@/lib/lms/access";
 import { getBalance } from "@/lib/lms/queries";
-import { formAction, int, opt, req, UserError } from "./util";
+import { fmtHours, SLOT_MIN } from "@/lib/lms/time";
+import { formAction, int, opt, req, str, UserError } from "./util";
 
 function studentData(fd: FormData) {
   return { name: req(fd, "name", "Имя"), phone: opt(fd, "phone"), iin: opt(fd, "iin"), notes: opt(fd, "notes") };
@@ -33,14 +34,17 @@ export const deleteStudent = formAction(async (fd) => {
 export const createRefund = formAction(async (fd) => {
   const viewer = await requireRole("ADMIN", "BRANCH_MANAGER", "SALES");
   const studentId = req(fd, "studentId", "Студент");
-  const theoryClasses = int(fd, "theoryClasses", { label: "Теория" });
+  // The form speaks hours (halves allowed for theory); the books are kept in minutes.
+  const theoryHours = Number(str(fd, "theoryHours").replace(",", ".") || 0);
+  if (!Number.isFinite(theoryHours) || theoryHours < 0 || (theoryHours * 60) % SLOT_MIN !== 0) throw new UserError("Теория: укажите часы с шагом 0,5");
+  const theoryMinutes = theoryHours * 60;
   const drivingClasses = int(fd, "drivingClasses", { label: "Вождение" });
-  if (!theoryClasses && !drivingClasses) throw new UserError("Укажите, сколько занятий вернуть");
+  if (!theoryMinutes && !drivingClasses) throw new UserError("Укажите, сколько часов вернуть");
   const b = await getBalance(studentId);
-  if (theoryClasses > b.theory.available) throw new UserError(`Можно вернуть не больше ${Math.max(0, b.theory.available)} занятий теории (остальные уже прошли или запланированы)`);
-  if (drivingClasses > b.driving.available) throw new UserError(`Можно вернуть не больше ${Math.max(0, b.driving.available)} занятий вождения`);
+  if (theoryMinutes > b.theory.available) throw new UserError(`Можно вернуть не больше ${fmtHours(Math.max(0, b.theory.available))} теории (остальные уже прошли или запланированы)`);
+  if (drivingClasses * 60 > b.driving.available) throw new UserError(`Можно вернуть не больше ${fmtHours(Math.max(0, b.driving.available))} вождения`);
   await prisma.refund.create({
-    data: { studentId, authorId: viewer.id, theoryClasses, drivingClasses, amount: int(fd, "amount", { label: "Сумма возврата" }), reason: opt(fd, "reason") },
+    data: { studentId, authorId: viewer.id, theoryMinutes, drivingClasses, amount: int(fd, "amount", { label: "Сумма возврата" }), reason: opt(fd, "reason") },
   });
   refresh();
   return { message: "Возврат оформлен" };

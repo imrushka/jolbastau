@@ -2,7 +2,7 @@ import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireSection } from "@/lib/lms/access";
 import { getBalances } from "@/lib/lms/queries";
-import { fmtDate } from "@/lib/lms/time";
+import { fmtDate, hoursNumber } from "@/lib/lms/time";
 import { Badge, inputCls, LinkButton, PageHeader, Table, Td } from "../_ui/ui";
 
 const FILTERS = { all: "Все", inGroup: "В группе", noGroup: "Без группы", idle: "Занятия закончились", leads: "Без покупок" } as const;
@@ -61,7 +61,7 @@ export default async function StudentsPage({ searchParams }: PageProps<"/dashboa
         </div>
       </form>
 
-      <Table head={["Студент", "Телефон", "Группа", "Теория (ост.)", "Вождение (ост.)", "Статус", "Добавлен"]} empty="Студентов не найдено">
+      <Table head={["Студент", "Телефон", "Группа", "Теория, ч (ост.)", "Вождение, ч (ост.)", "Статус", "Добавлен"]} empty="Студентов не найдено">
         {rows.map(({ s, b, group, idle, lead }) => (
           <tr key={s.id} className="hover:bg-gray-50">
             <Td>
@@ -73,8 +73,8 @@ export default async function StudentsPage({ searchParams }: PageProps<"/dashboa
                 <Link href={`/dashboard/groups/${group.id}`} className="hover:underline">{group.name} <span className="text-gray-400">· {group.branch.name}</span></Link>
               ) : "—"}
             </Td>
-            <Td>{b.theory.remaining}</Td>
-            <Td>{b.driving.remaining}</Td>
+            <Td>{hoursNumber(b.theory.remaining)}</Td>
+            <Td>{hoursNumber(b.driving.remaining)}</Td>
             <Td>
               {lead ? <Badge tone="violet">без покупок</Badge> : idle ? <Badge>закончил</Badge> : group ? <Badge tone="green">учится</Badge> : <Badge tone="amber">ждёт группу</Badge>}
             </Td>

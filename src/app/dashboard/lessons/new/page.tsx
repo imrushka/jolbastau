@@ -22,7 +22,7 @@ export default async function NewDrivingLessonPage() {
   const options = students
     .map((s) => ({ ...s, left: balances.get(s.id)!.driving.available }))
     .filter((s) => s.left > 0)
-    .map((s) => ({ id: s.id, name: `${s.name} · свободно ${s.left}` }));
+    .map((s) => ({ id: s.id, name: `${s.name} · свободно ${s.left / 60} ч` }));
 
   return (
     <>

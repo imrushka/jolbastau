@@ -1,16 +1,12 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { requireSection } from "@/lib/lms/access";
-import { layoutLanes } from "@/lib/lms/grid";
-import { addDays, localParts, minutesToTime, parseLocal, SLOT_MIN, startOfWeek, timeToMinutes, todayLocal, WEEKDAY_SHORT } from "@/lib/lms/time";
+import { addDays, localParts, minutesBetween, parseLocal, startOfWeek, timeToMinutes, todayLocal, WEEKDAY_SHORT } from "@/lib/lms/time";
 import { DateInput, Select } from "../_ui/controls";
 import { LinkButton, PageHeader, toOptions } from "../_ui/ui";
+import { DayGrid, type GridBlock, type GridRow } from "./day-grid";
 
-const SLOT_W = 56; // one 30-minute column
-const LANE_H = 58; // one lesson high
-const LABEL_W = 168;
 const selectCls = "w-44 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm outline-none focus:border-gray-900";
-const PX_PER_MIN = SLOT_W / SLOT_MIN;
 const navCls = "rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm hover:bg-gray-50";
 
 /** One day at a time: rooms down the left side, hours across. */
@@ -66,22 +62,54 @@ export default async function SchedulePage({ searchParams }: PageProps<"/dashboa
   }
   startMin = Math.floor(startMin / 60) * 60;
   endMin = Math.ceil(endMin / 60) * 60;
-  const slots = Array.from({ length: (endMin - startMin) / SLOT_MIN }, (_, i) => startMin + i * SLOT_MIN);
-  const gridW = slots.length * SLOT_W;
   const now = new Date();
   const nowMin = localParts(now).minutes;
 
   // Rows: the rooms. A teacher (or «все филиалы») sees only rooms that have something that day.
-  const allRooms = shown.flatMap((b) => b.rooms.map((r) => ({ key: r.id, title: r.name, sub: `${branch ? "" : `${b.name} · `}${r.capacity} мест` })));
+  const weekdayOfDay = (d: string) => localParts(parseLocal(d, "12:00")).weekday;
+  const allRooms: GridRow[] = shown.flatMap((b) =>
+    b.rooms.map((r) => ({
+      key: r.id,
+      title: r.name,
+      sub: `${branch ? "" : `${b.name} · `}${r.capacity} мест`,
+      branchId: b.id,
+      trial: r.trialPriority !== null,
+      hours: b.workDays.includes(weekdayOfDay(day)) ? ([timeToMinutes(b.opensAt), timeToMinutes(b.closesAt)] as [number, number]) : null,
+    })),
+  );
   const used = new Set(lessons.map((l) => l.roomId));
-  const rows = (isTeacher || !branch ? allRooms.filter((r) => used.has(r.key)) : allRooms);
+  const rows = isTeacher || !branch ? allRooms.filter((r) => used.has(r.key)) : allRooms;
   const known = new Set(allRooms.map((r) => r.key));
   const rowOf = (l: (typeof lessons)[number]) => (l.roomId && known.has(l.roomId) ? l.roomId : "none");
   // Lessons that take no room (driving outside, or a room that was deleted) get their own row — only when there are any.
-  if (lessons.some((l) => rowOf(l) === "none")) rows.push({ key: "none", title: "Без аудитории", sub: "занятия вне аудиторий" });
+  if (lessons.some((l) => rowOf(l) === "none")) rows.push({ key: "none", title: "Без аудитории", sub: "занятия вне аудиторий", branchId: null, trial: false, hours: [0, 24 * 60] });
 
-  const byRow = new Map<string, typeof lessons>();
-  for (const l of lessons) byRow.set(rowOf(l), [...(byRow.get(rowOf(l)) ?? []), l]);
+  // What the grid draws. Whether a block may be dragged is decided here; whether a drop is allowed — by moveLesson.
+  const canMove = (l: (typeof lessons)[number]) =>
+    l.status !== "CANCELLED" && !l.cardSubmittedAt && l.startsAt > now && (viewer.role === "ADMIN" || viewer.role === "BRANCH_MANAGER" || (viewer.role === "SALES" && l.type === "TRIAL"));
+  const blocks: GridBlock[] = lessons.map((l) => {
+    const start = localParts(l.startsAt).minutes;
+    const cancelled = l.status === "CANCELLED";
+    const who = l.attendances[0]?.student.name ?? "—";
+    return {
+      id: l.id,
+      rowKey: rowOf(l),
+      branchId: l.branchId,
+      start,
+      end: Math.min(start + minutesBetween(l.startsAt, l.endsAt), 24 * 60),
+      type: l.type,
+      cancelled,
+      title: l.type === "THEORY" ? `${l.group?.name ?? "Теория"}${l.number ? ` · №${l.number}` : ""}` : `${l.type === "TRIAL" ? "Пробное" : "Вождение"}: ${who}`,
+      sub: [l.teacher?.name ?? "без преподавателя", l.type === "THEORY" && `${l.attendances.length} чел.`].filter(Boolean).join(" · "),
+      short: l.type === "THEORY" ? `${l.group?.name ?? "Теория"}${l.number ? ` · №${l.number}` : ""}` : who,
+      noTeacher: !l.teacher,
+      // Ended lessons: ✓ card submitted, or «отметить» while the attendance card is still open.
+      card: cancelled || l.endsAt > now ? null : l.cardSubmittedAt ? "✓" : "отметить",
+      dim: !!groupHighlight && l.groupId !== groupHighlight,
+      movable: canMove(l),
+      seen: { startsAt: l.startsAt.toISOString(), endsAt: l.endsAt.toISOString(), roomId: l.roomId },
+    };
+  });
 
   const qs = (patch: Record<string, string | null>) => {
     const p = new URLSearchParams();
@@ -92,7 +120,6 @@ export default async function SchedulePage({ searchParams }: PageProps<"/dashboa
     for (const [k, v] of Object.entries({ ...base, ...patch })) if (v) p.set(k, v);
     return `/dashboard/schedule?${p.toString()}`;
   };
-  const weekdayOfDay = (d: string) => localParts(parseLocal(d, "12:00")).weekday;
   const week = Array.from({ length: 7 }, (_, i) => addDays(startOfWeek(day), i));
   const dayLabel = new Intl.DateTimeFormat("ru-RU", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${day}T12:00:00Z`));
   const closed = branch ? !branch.workDays.includes(weekdayOfDay(day)) : false;
@@ -125,7 +152,8 @@ export default async function SchedulePage({ searchParams }: PageProps<"/dashboa
             <Link
               key={d}
               href={qs({ date: d })}
-              className={`rounded-lg px-2.5 py-1 text-center text-sm font-medium ${d === day ? "bg-white shadow-sm" : "text-gray-600 hover:text-gray-900"}`}
+              data-drop-date={d >= today ? d : undefined}
+              className={`rounded-lg px-2.5 py-1 text-center text-sm font-medium data-[drop-hover]:bg-emerald-100 data-[drop-hover]:text-emerald-900 data-[drop-hover]:ring-2 data-[drop-hover]:ring-emerald-500 ${d === day ? "bg-white shadow-sm" : "text-gray-600 hover:text-gray-900"}`}
             >
               {WEEKDAY_SHORT[weekdayOfDay(d) - 1]} <span className={d === today ? "font-semibold text-red-600" : "text-gray-400"}>{Number(d.slice(8))}</span>
             </Link>
@@ -163,66 +191,7 @@ export default async function SchedulePage({ searchParams }: PageProps<"/dashboa
         </p>
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-gray-200 bg-white">
-          <div className="relative" style={{ width: LABEL_W + gridW, minWidth: "100%" }}>
-            {/* Hours across the top: full hours strong, half hours faint */}
-            <div className="flex border-b border-gray-200">
-              <div className="sticky left-0 z-20 shrink-0 border-r border-gray-200 bg-white" style={{ width: LABEL_W }} />
-              <div className="relative h-8" style={{ width: gridW }}>
-                {slots.map((m, i) => (
-                  <span key={m} className={`absolute top-2 -translate-x-1/2 ${m % 60 === 0 ? "text-[11px] font-medium text-gray-600" : "text-[10px] text-gray-300"} ${i === 0 ? "!translate-x-1" : ""}`} style={{ left: i * SLOT_W }}>
-                    {minutesToTime(m)}
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            {rows.map((r) => {
-              const items = byRow.get(r.key) ?? [];
-              const placed = new Map(
-                layoutLanes(
-                  items.map((l) => {
-                    const st = localParts(l.startsAt).minutes;
-                    return { id: l.id, start: st, end: st + (l.endsAt.getTime() - l.startsAt.getTime()) / 60_000 };
-                  }),
-                ).map((p) => [p.id, p]),
-              );
-              const lanes = Math.max(1, ...[...placed.values()].map((p) => p.lanes));
-              return (
-                <div key={r.key} className="flex border-b border-gray-200 last:border-b-0">
-                  <div className="sticky left-0 z-20 flex shrink-0 flex-col justify-center border-r border-gray-200 bg-white px-3" style={{ width: LABEL_W }}>
-                    <p className="truncate text-sm font-semibold">{r.title}</p>
-                    <p className="truncate text-xs text-gray-500">{r.sub}</p>
-                  </div>
-                  <div className={`relative ${closed ? "bg-gray-50/80" : ""}`} style={{ width: gridW, height: lanes * LANE_H + 8 }}>
-                    {slots.map((m, i) => (
-                      <div key={m} className={`absolute inset-y-0 ${m % 60 === 0 ? "border-l border-gray-200" : "border-l border-dashed border-gray-100"}`} style={{ left: i * SLOT_W }} />
-                    ))}
-                    {items.map((l) => {
-                      const p = placed.get(l.id)!;
-                      const width = Math.max(SLOT_W - 4, (p.end - p.start) * PX_PER_MIN - 4);
-                      return (
-                        <LessonBlock
-                          key={l.id}
-                          lesson={l}
-                          now={now}
-                          style={{ left: (p.start - startMin) * PX_PER_MIN + 2, width, top: p.lane * LANE_H + 5, height: LANE_H - 6, opacity: groupHighlight && l.groupId !== groupHighlight ? 0.3 : 1 }}
-                          compact={width < 110}
-                        />
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
-
-            {/* Current time: one thin red line down the whole grid */}
-            {day === today && nowMin >= startMin && nowMin <= endMin && (
-              <div className="pointer-events-none absolute bottom-0 top-0 z-10 w-[1.5px] bg-red-500" style={{ left: LABEL_W + (nowMin - startMin) * PX_PER_MIN }}>
-                <span className="absolute -left-[3px] top-7 h-[7px] w-[7px] rounded-full bg-red-500" />
-                <span className="absolute left-1.5 top-1 rounded bg-red-500 px-1 text-[10px] font-medium leading-4 text-white">{minutesToTime(nowMin)}</span>
-              </div>
-            )}
-          </div>
+          <DayGrid day={day} today={today} rows={rows} blocks={blocks} startMin={startMin} endMin={endMin} nowMin={day === today ? nowMin : null} closed={closed} />
         </div>
       )}
 
@@ -231,79 +200,9 @@ export default async function SchedulePage({ searchParams }: PageProps<"/dashboa
         {lessons.some((l) => l.type === "DRIVING") && <Legend cls="bg-emerald-100 border-emerald-500">Вождение</Legend>}
         <Legend cls="bg-violet-100 border-violet-500">Пробное, 30 мин</Legend>
         <Legend cls="bg-gray-100 border-gray-300">Отменено</Legend>
+        {blocks.some((b) => b.movable) && <span className="ml-auto">Занятие можно перетащить: в сторону — время, вверх-вниз — аудитория, на день недели сверху — другой день; за правый край — длительность</span>}
       </div>
     </>
-  );
-}
-
-const TONE = {
-  THEORY: "bg-sky-50 border-sky-400 text-sky-950 hover:bg-sky-100",
-  DRIVING: "bg-emerald-50 border-emerald-500 text-emerald-950 hover:bg-emerald-100",
-  TRIAL: "bg-violet-50 border-violet-500 text-violet-950 hover:bg-violet-100",
-} as const;
-
-function LessonBlock({
-  lesson: l,
-  now,
-  style,
-  compact,
-}: {
-  now: Date;
-  lesson: {
-    id: string;
-    type: keyof typeof TONE;
-    status: string;
-    startsAt: Date;
-    endsAt: Date;
-    number: number | null;
-    teacher: { name: string } | null;
-    cardSubmittedAt: Date | null;
-    room: { name: string } | null;
-    group: { name: string } | null;
-    attendances: { student: { name: string } }[];
-  };
-  style: React.CSSProperties;
-  compact: boolean;
-}) {
-  const cancelled = l.status === "CANCELLED";
-  const s = localParts(l.startsAt).time;
-  const e = localParts(l.endsAt).time;
-  const title =
-    l.type === "THEORY"
-      ? `${l.group?.name ?? "Теория"}${l.number ? ` · №${l.number}` : ""}`
-      : `${l.type === "TRIAL" ? "Пробное" : "Вождение"}: ${l.attendances[0]?.student.name ?? "—"}`;
-  const sub = [l.teacher?.name ?? "без преподавателя", l.type === "THEORY" && `${l.attendances.length} чел.`].filter(Boolean).join(" · ");
-  const ended = l.endsAt <= now;
-  // Ended lessons: ✓ card submitted, or "отметить" while the attendance card is still open.
-  const cardState = cancelled || !ended ? null : l.cardSubmittedAt ? "✓" : "отметить";
-  return (
-    <Link
-      href={`/dashboard/lessons/${l.id}`}
-      title={`${s}–${e} ${title} — ${sub}`}
-      style={style}
-      className={`absolute overflow-hidden rounded-md border-l-[3px] px-2 py-1 text-[11px] leading-tight shadow-sm transition-colors ${
-        cancelled ? "border-gray-300 bg-gray-100 text-gray-400 line-through" : !l.teacher ? `${TONE[l.type]} ring-1 ring-amber-400` : TONE[l.type]
-      }`}
-    >
-      {cardState && (
-        <span className={`absolute right-1 top-1 rounded px-1 text-[9px] font-semibold ${cardState === "✓" ? "text-emerald-700" : "bg-amber-400 text-amber-950"}`}>
-          {cardState}
-        </span>
-      )}
-      {compact ? (
-        <>
-          <p className="font-semibold">{s}</p>
-          <p className="truncate font-medium">{l.type === "THEORY" ? title : l.attendances[0]?.student.name ?? "—"}</p>
-          <p className="truncate opacity-70">{l.teacher?.name ?? "без преп."}</p>
-        </>
-      ) : (
-        <>
-          <p className="pr-10 font-semibold">{s}–{e}</p>
-          <p className="truncate font-medium">{title}</p>
-          <p className="truncate opacity-70">{sub}</p>
-        </>
-      )}
-    </Link>
   );
 }
 

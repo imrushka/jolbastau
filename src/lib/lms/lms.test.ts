@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { addDays, localParts, parseLocal, startOfWeek, weekdayOf } from "./time";
-import { generateGroupSlots, overlaps, teacherWarning } from "./schedule";
+import { overlaps, planLessons, planMinutes, planProblems, teacherWarning, THEORY_COURSE_MIN } from "./schedule";
 import { computeBalance } from "./balance";
 import { layoutLanes } from "./grid";
 import { freeTrialRooms, rosterCovers, trialHeatmap, withinBranchHours } from "./availability";
@@ -23,17 +23,48 @@ test("weekday and week start", () => {
   assert.equal(addDays("2026-12-31", 1), "2027-01-01");
 });
 
-test("group slots: first lesson on the start date, then on chosen weekdays", () => {
-  // Starts Wednesday, meets Mon/Wed/Fri
-  const slots = generateGroupSlots({ firstDate: "2026-12-09", startTime: "19:00", durationMin: 90, weekdays: [1, 3, 5], lessonCount: 5 });
-  assert.deepEqual(slots.map((s) => localParts(s.startsAt).date), ["2026-12-09", "2026-12-11", "2026-12-14", "2026-12-16", "2026-12-18"]);
-  assert.equal(slots[0].endsAt.getTime() - slots[0].startsAt.getTime(), 90 * 60_000);
-  assert.equal(localParts(slots[4].startsAt).time, "19:00");
+test("course plan: 12 hours as equal lessons on chosen weekdays", () => {
+  // From Wednesday, Mon/Wed/Fri at 19:00 for 2 hours → 6 lessons
+  const days = [1, 3, 5].map((weekday) => ({ weekday, startTime: "19:00", minutes: 120 }));
+  const plan = planLessons({ fromDate: "2026-12-09", days, minutes: THEORY_COURSE_MIN });
+  assert.deepEqual(plan.map((l) => l.date), ["2026-12-09", "2026-12-11", "2026-12-14", "2026-12-16", "2026-12-18", "2026-12-21"]);
+  assert.equal(planMinutes(plan), 720);
+  assert.deepEqual(planProblems(plan, 720), []);
 });
 
-test("group slots: start date off-pattern is still the first lesson", () => {
-  const slots = generateGroupSlots({ firstDate: "2026-12-08", startTime: "10:00", durationMin: 60, weekdays: [1], lessonCount: 2 });
-  assert.deepEqual(slots.map((s) => localParts(s.startsAt).date), ["2026-12-08", "2026-12-14"]);
+test("course plan: different length per weekday, last lesson cut to what is left, holidays skipped", () => {
+  const days = [
+    { weekday: 2, startTime: "18:30", minutes: 90 },
+    { weekday: 6, startTime: "10:00", minutes: 180 },
+  ];
+  // Tue 8 Dec is the start; Sat 12 Dec is a day off. 300 min = 90 + 90 + 120 (cut from 180).
+  const plan = planLessons({ fromDate: "2026-12-07", days, minutes: 300, skip: ["2026-12-12"] });
+  assert.deepEqual(plan, [
+    { date: "2026-12-08", startTime: "18:30", minutes: 90 },
+    { date: "2026-12-15", startTime: "18:30", minutes: 90 },
+    { date: "2026-12-19", startTime: "10:00", minutes: 120 },
+  ]);
+});
+
+test("course plan: two lessons on one day keep their order; nothing to place gives nothing", () => {
+  const days = [
+    { weekday: 7, startTime: "14:00", minutes: 120 },
+    { weekday: 7, startTime: "10:00", minutes: 120 },
+  ];
+  const plan = planLessons({ fromDate: "2026-12-13", days, minutes: 360 });
+  assert.deepEqual(plan.map((l) => `${l.date} ${l.startTime} ${l.minutes}`), ["2026-12-13 10:00 120", "2026-12-13 14:00 120", "2026-12-20 10:00 120"]);
+  assert.deepEqual(planLessons({ fromDate: "2026-12-13", days: [], minutes: 360 }), []);
+  assert.deepEqual(planLessons({ fromDate: "2026-12-13", days, minutes: 0 }), []);
+});
+
+test("course plan problems: grid, own overlaps and the course budget", () => {
+  const ok = { date: "2026-12-14", startTime: "19:00", minutes: 120 };
+  assert.match(planProblems([{ ...ok, minutes: 45 }], 720)[0], /кратна 30/);
+  assert.match(planProblems([{ ...ok, startTime: "19:10" }], 720)[0], /:00 или :30/);
+  assert.match(planProblems([ok, { ...ok, startTime: "20:30" }], 720)[0], /пересекаются/);
+  assert.match(planProblems([ok, { ...ok, date: "2026-12-15" }], 180)[0], /осталось только 3 ч/);
+  assert.match(planProblems([], 720)[0], /ни одного/);
+  assert.deepEqual(planProblems([ok, { ...ok, startTime: "21:00", minutes: 30 }], 720), []); // back-to-back is fine
 });
 
 test("overlap detection", () => {
@@ -44,23 +75,27 @@ test("overlap detection", () => {
   assert.equal(overlaps(a, c), true);
 });
 
-test("balance: only submitted cards deduct; present and absent count, excused/cancelled/trial don't", () => {
+test("balance is in minutes: only submitted cards deduct; present and absent count, excused/cancelled/trial don't", () => {
   const card = parseLocal("2026-12-09", "12:00");
+  const at = (time: string, minutes: number) => {
+    const startsAt = parseLocal("2026-12-08", time);
+    return { startsAt, endsAt: new Date(startsAt.getTime() + minutes * 60_000) };
+  };
   const b = computeBalance({
-    sales: [{ theoryClasses: 10, drivingClasses: 8 }, { theoryClasses: 0, drivingClasses: 2 }],
-    refunds: [{ theoryClasses: 0, drivingClasses: 3 }],
+    sales: [{ theoryMinutes: 720, drivingClasses: 8 }, { theoryMinutes: 0, drivingClasses: 2 }],
+    refunds: [{ theoryMinutes: 0, drivingClasses: 3 }],
     attendances: [
-      { status: "PRESENT", lesson: { type: "THEORY", status: "SCHEDULED", cardSubmittedAt: card } },
-      { status: "ABSENT", lesson: { type: "THEORY", status: "SCHEDULED", cardSubmittedAt: card } },
-      { status: "EXCUSED", lesson: { type: "THEORY", status: "SCHEDULED", cardSubmittedAt: card } },
-      { status: "EXPECTED", lesson: { type: "THEORY", status: "CANCELLED", cardSubmittedAt: null } },
-      { status: "EXPECTED", lesson: { type: "THEORY", status: "SCHEDULED", cardSubmittedAt: null } }, // ended or upcoming, no card yet
-      { status: "EXPECTED", lesson: { type: "DRIVING", status: "SCHEDULED", cardSubmittedAt: null } },
-      { status: "PRESENT", lesson: { type: "TRIAL", status: "SCHEDULED", cardSubmittedAt: card } },
+      { status: "PRESENT", lesson: { type: "THEORY", status: "SCHEDULED", cardSubmittedAt: card, ...at("09:00", 120) } },
+      { status: "ABSENT", lesson: { type: "THEORY", status: "SCHEDULED", cardSubmittedAt: card, ...at("11:00", 90) } }, // a shorter lesson costs less
+      { status: "EXCUSED", lesson: { type: "THEORY", status: "SCHEDULED", cardSubmittedAt: card, ...at("13:00", 120) } },
+      { status: "EXPECTED", lesson: { type: "THEORY", status: "CANCELLED", cardSubmittedAt: null, ...at("15:00", 120) } },
+      { status: "EXPECTED", lesson: { type: "THEORY", status: "SCHEDULED", cardSubmittedAt: null, ...at("17:00", 180) } }, // ended or upcoming, no card yet
+      { status: "EXPECTED", lesson: { type: "DRIVING", status: "SCHEDULED", cardSubmittedAt: null, ...at("20:00", 60) } },
+      { status: "PRESENT", lesson: { type: "TRIAL", status: "SCHEDULED", cardSubmittedAt: card, ...at("21:00", 30) } },
     ],
   });
-  assert.deepEqual(b.theory, { purchased: 10, refunded: 0, used: 2, scheduled: 1, remaining: 8, available: 7 });
-  assert.deepEqual(b.driving, { purchased: 10, refunded: 3, used: 0, scheduled: 1, remaining: 7, available: 6 });
+  assert.deepEqual(b.theory, { purchased: 720, refunded: 0, used: 210, scheduled: 180, remaining: 510, available: 330 });
+  assert.deepEqual(b.driving, { purchased: 600, refunded: 180, used: 0, scheduled: 60, remaining: 420, available: 360 });
 });
 
 test("lanes: overlapping blocks share the column, separate clusters reset", () => {

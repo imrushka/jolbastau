@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { branchFilter, requireSection } from "@/lib/lms/access";
-import { teacherWarning } from "@/lib/lms/schedule";
-import { fmtDate, fmtTime, WEEKDAY_SHORT } from "@/lib/lms/time";
+import { courseHours, teacherWarning } from "@/lib/lms/schedule";
+import { fmtDate, fmtHours, fmtTime, hoursNumber, WEEKDAY_SHORT } from "@/lib/lms/time";
 import { Badge, LinkButton, PageHeader, Table, Td } from "../_ui/ui";
 
 export default async function GroupsPage() {
@@ -25,8 +25,8 @@ export default async function GroupsPage() {
       <PageHeader title="Группы" subtitle="Теоретические группы и их расписание" actions={<LinkButton href="/dashboard/groups/new">Создать группу</LinkButton>} />
       <Table head={["Группа", "Филиал", "Преподаватель", "Расписание", "Студенты", "Проведено", "Период"]} empty="Групп пока нет">
         {groups.map((g) => {
-          const held = g.lessons.filter((l) => l.status === "SCHEDULED" && l.cardSubmittedAt).length;
-          const total = g.lessons.filter((l) => l.status === "SCHEDULED").length;
+          const h = courseHours(g.totalMinutes, g.lessons);
+          const count = g.lessons.filter((l) => l.status === "SCHEDULED").length;
           const last = g.lessons.at(-1);
           const finished = last ? last.endsAt <= now : false;
           const warn = teacherWarning({ teacherId: g.teacherId, firstLessonAt: g.firstLessonAt, lastLessonAt: last?.endsAt }, now);
@@ -44,15 +44,16 @@ export default async function GroupsPage() {
                 {warn && <p className="text-xs text-amber-700">{warn.text}</p>}
               </Td>
               <Td className="whitespace-nowrap text-gray-600">
-                {g.weekdays.map((d) => WEEKDAY_SHORT[d - 1]).join(", ")} · {fmtTime(g.firstLessonAt)} · {g.durationMin} мин
+                {g.weekdays.map((d) => WEEKDAY_SHORT[d - 1]).join(", ")} · с {fmtTime(g.firstLessonAt)} · занятий: {count}
+                {h.unplaced > 0 && <p className="text-xs text-amber-700">не расставлено {fmtHours(h.unplaced)}</p>}
               </Td>
               <Td className={over ? "font-semibold text-red-600" : ""}>{g._count.memberships}/{g.room.capacity}</Td>
               <Td>
                 <div className="flex items-center gap-2">
                   <div className="h-1.5 w-20 overflow-hidden rounded-full bg-gray-100">
-                    <div className="h-full bg-gray-900" style={{ width: `${total ? (held / total) * 100 : 0}%` }} />
+                    <div className="h-full bg-gray-900" style={{ width: `${h.total ? (h.conducted / h.total) * 100 : 0}%` }} />
                   </div>
-                  <span className="text-xs text-gray-500">{held}/{total}</span>
+                  <span className="text-xs text-gray-500">{hoursNumber(h.conducted)} из {fmtHours(h.total)}</span>
                 </div>
               </Td>
               <Td className="whitespace-nowrap text-gray-500">

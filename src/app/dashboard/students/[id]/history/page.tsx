@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { canSee, requireSection } from "@/lib/lms/access";
 import { contentsText, orderState, PAY_METHODS } from "@/lib/lms/pricing";
-import { fmtMoney, localParts, TZ } from "@/lib/lms/time";
+import { fmtHours, fmtMoney, localParts, TZ } from "@/lib/lms/time";
 import { Card, PageHeader } from "../../../_ui/ui";
 
 type Kind = "chat" | "deal" | "task" | "money" | "study" | "cert" | "note";
@@ -105,7 +105,7 @@ export default async function StudentHistoryPage({ params, searchParams }: PageP
     if (s.pddOpenedAt) ev.push({ at: s.pddOpenedAt, kind: "cert", title: "Доступ к тестам ПДД открыт" });
   }
   for (const r of student.refunds) {
-    ev.push({ at: r.createdAt, kind: "money", title: `Возврат занятий на ${fmtMoney(r.amount)}`, detail: `${[r.theoryClasses && `теория ×${r.theoryClasses}`, r.drivingClasses && `вождение ×${r.drivingClasses}`].filter(Boolean).join(", ")}${r.reason ? ` · ${r.reason}` : ""}${by(r.author?.name)}` });
+    ev.push({ at: r.createdAt, kind: "money", title: `Возврат часов на ${fmtMoney(r.amount)}`, detail: `${[r.theoryMinutes && `теория ${fmtHours(r.theoryMinutes)}`, r.drivingClasses && `вождение ${r.drivingClasses} ч`].filter(Boolean).join(", ")}${r.reason ? ` · ${r.reason}` : ""}${by(r.author?.name)}` });
   }
   for (const m of student.memberships) {
     ev.push({ at: m.joinedAt, kind: "study", title: `Записан в группу «${m.group.name}»` });

@@ -173,7 +173,7 @@ export default async function BranchPage({ params }: PageProps<"/dashboard/branc
           {viewer.role === "ADMIN" ? (
             <ActionForm action={savePriceList}>
               <input type="hidden" name="branchId" value={branch.id} />
-              <PriceEditor key={versions[0]?.id ?? "new"} initial={versions[0]?.prices ?? defaultPrices(branch.online)} online={branch.online} maxDiscountPct={branch.maxDiscountPct} />
+              <PriceEditor key={versions[0]?.id ?? "new"} initial={versions[0]?.prices ?? defaultPrices(branch.online)} maxDiscountPct={branch.maxDiscountPct} />
               {!versions[0] && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">У филиала ещё нет прайса — продавать в нём нельзя. Ниже подставлены цены с последних плакатов: проверьте и сохраните.</p>}
               <div><SubmitButton>Сохранить как новую версию</SubmitButton></div>
               <p className="text-xs text-gray-500">Старые версии не меняются. Заказы, по которым уже принята оплата, остаются на своих ценах.</p>

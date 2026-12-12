@@ -3,10 +3,10 @@ import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { canManageBranch, requireSection } from "@/lib/lms/access";
 import { getBalances } from "@/lib/lms/queries";
-import { teacherWarning } from "@/lib/lms/schedule";
-import { fmtDate, fmtRange, fmtTime, WEEKDAY_SHORT } from "@/lib/lms/time";
-import { addStudentToGroup, deleteGroup, removeStudentFromGroup, updateGroup } from "../../_actions/groups";
-import { Select } from "../../_ui/controls";
+import { courseHours, teacherWarning } from "@/lib/lms/schedule";
+import { addDays, fmtDate, fmtDateTime, fmtHours, fmtRange, localParts, minutesBetween, SLOT_MIN, todayLocal } from "@/lib/lms/time";
+import { addGroupLesson, addStudentToGroup, deleteGroup, removeStudentFromGroup, updateGroup } from "../../_actions/groups";
+import { DateInput, Select, TimeInput } from "../../_ui/controls";
 import { ActionForm, ConfirmButton, SubmitButton } from "../../_ui/form";
 import { RoomField, SelectField } from "../../_ui/pickers";
 import { Badge, Card, Field, inputCls, LinkButton, PageHeader } from "../../_ui/ui";
@@ -22,6 +22,7 @@ export default async function GroupPage({ params }: PageProps<"/dashboard/groups
       room: true,
       memberships: { include: { student: true }, orderBy: { joinedAt: "asc" } },
       lessons: { include: { teacher: true, room: true, _count: { select: { attendances: true } } }, orderBy: { startsAt: "asc" } },
+      changes: { include: { author: { select: { name: true } } }, orderBy: { createdAt: "desc" }, take: 12 },
     },
   });
   if (!group) notFound();
@@ -31,7 +32,16 @@ export default async function GroupPage({ params }: PageProps<"/dashboard/groups
   const former = group.memberships.filter((m) => m.leftAt);
   const balances = await getBalances(active.map((m) => m.studentId));
   const now = new Date();
-  const remainingLessons = group.lessons.filter((l) => l.startsAt > now && l.status === "SCHEDULED").length;
+  const ahead = group.lessons.filter((l) => l.startsAt > now && l.status === "SCHEDULED");
+  const aheadMinutes = ahead.reduce((n, l) => n + minutesBetween(l.startsAt, l.endsAt), 0);
+  const hours = courseHours(group.totalMinutes, group.lessons);
+  const live = group.lessons.filter((l) => l.status === "SCHEDULED");
+  const lastLive = live.at(-1);
+  // A new lesson is suggested a week after the last one, same time, as long as the hours allow.
+  const suggest = lastLive
+    ? { date: addDays(localParts(lastLive.startsAt).date, 7), time: localParts(lastLive.startsAt).time, minutes: Math.min(minutesBetween(lastLive.startsAt, lastLive.endsAt), Math.max(SLOT_MIN, hours.unplaced)) }
+    : { date: addDays(todayLocal(), 1), time: "19:00", minutes: Math.min(120, Math.max(SLOT_MIN, hours.unplaced)) };
+  if (suggest.date <= todayLocal()) suggest.date = addDays(todayLocal(), 1);
   const full = active.length >= group.room.capacity;
   const over = active.length > group.room.capacity;
   const warn = teacherWarning({ teacherId: group.teacherId, firstLessonAt: group.firstLessonAt, lastLessonAt: group.lessons.at(-1)?.endsAt }, now);
@@ -50,9 +60,32 @@ export default async function GroupPage({ params }: PageProps<"/dashboard/groups
     <>
       <PageHeader
         title={group.name}
-        subtitle={`${group.branch.name} · ${group.room.name} · ${group.teacher?.name ?? "преподаватель не назначен"} · ${group.weekdays.map((d) => WEEKDAY_SHORT[d - 1]).join(", ")} в ${fmtTime(group.firstLessonAt)}, ${group.durationMin} мин · ${fmtDate(group.firstLessonAt)} — ${group.lessons.at(-1) ? fmtDate(group.lessons.at(-1)!.startsAt) : "—"}`}
-        actions={<LinkButton href={`/dashboard/schedule?branch=${group.branchId}&group=${group.id}`} variant="secondary">В расписании</LinkButton>}
+        subtitle={`${group.branch.name} · ${group.room.name} · ${group.teacher?.name ?? "преподаватель не назначен"} · курс ${fmtHours(group.totalMinutes)}, занятий: ${live.length}`}
+        actions={
+          <>
+            <LinkButton href={`/dashboard/schedule?branch=${group.branchId}&group=${group.id}&date=${localParts((ahead[0] ?? lastLive ?? { startsAt: now }).startsAt).date}`} variant="secondary">В расписании</LinkButton>
+            <LinkButton href={`/dashboard/groups/${group.id}/schedule`}>Изменить расписание</LinkButton>
+          </>
+        }
       />
+
+      {/* The course in hours: everything here is summed from the lessons below. */}
+      <div className="mb-4 rounded-2xl border border-gray-200 bg-white p-5">
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+          {([["Курс", hours.total, ""], ["Проведено", hours.conducted, "text-emerald-700"], ["В расписании", hours.planned, ""], ["Не расставлено", hours.unplaced, hours.unplaced > 0 ? "text-amber-700" : hours.unplaced < 0 ? "text-red-600" : "text-gray-400"]] as const).map(([label, v, cls]) => (
+            <div key={label}>
+              <p className="text-xs font-medium uppercase tracking-wide text-gray-500">{label}</p>
+              <p className={`mt-1 text-xl font-semibold ${cls}`}>{fmtHours(v)}</p>
+            </div>
+          ))}
+        </div>
+        <div className="mt-3 flex h-1.5 overflow-hidden rounded-full bg-gray-100">
+          <div className="h-full bg-emerald-500" style={{ width: `${(hours.conducted / hours.total) * 100}%` }} />
+          <div className="h-full bg-gray-900" style={{ width: `${(Math.max(0, hours.planned) / hours.total) * 100}%` }} />
+        </div>
+        {hours.unplaced > 0 && <p className="mt-2 text-xs text-amber-700">Часть курса не стоит в расписании — добавьте занятие ниже или нажмите «Изменить расписание».</p>}
+        {hours.unplaced < 0 && <p className="mt-2 text-xs text-red-600">В расписании на {fmtHours(-hours.unplaced)} больше, чем часов в курсе — уберите лишнее занятие.</p>}
+      </div>
 
       {warn && (
         <p className={`mb-4 rounded-xl px-4 py-3 text-sm font-medium ${warn.level === "danger" ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-800"}`}>
@@ -82,8 +115,8 @@ export default async function GroupPage({ params }: PageProps<"/dashboard/groups
                         <p className="text-xs text-gray-500">с {fmtDate(m.joinedAt)} · {m.student.phone ?? "без телефона"}</p>
                       </div>
                       <div className="flex items-center gap-3">
-                        <span className="text-xs text-gray-500">теория: осталось {b.theory.remaining}</span>
-                        {short && <Badge tone="amber">не хватает {-b.theory.available}</Badge>}
+                        <span className="text-xs text-gray-500">теория: осталось {fmtHours(b.theory.remaining)}</span>
+                        {short && <Badge tone="amber">не хватает {fmtHours(-b.theory.available)}</Badge>}
                         <ActionForm action={removeStudentFromGroup}>
                           <input type="hidden" name="membershipId" value={m.id} />
                           <ConfirmButton>Убрать</ConfirmButton>
@@ -118,7 +151,7 @@ export default async function GroupPage({ params }: PageProps<"/dashboard/groups
                   <SubmitButton>Добавить</SubmitButton>
                 </ActionForm>
                 <p className="mt-2 text-xs text-gray-500">
-                  Студент записывается на оставшиеся {remainingLessons} занятий. Если он в другой группе — будет переведён.
+                  Студент записывается на оставшиеся занятия: {ahead.length}, это {fmtHours(aheadMinutes)}. Если он в другой группе — будет переведён.
                 </p>
               </>
             )}
@@ -137,7 +170,7 @@ export default async function GroupPage({ params }: PageProps<"/dashboard/groups
             )}
           </Card>
 
-          <Card title={`Программа · ${group.lessons.length} занятий`}>
+          <Card title={`Занятия курса · ${live.length}`}>
             <ol className="divide-y divide-gray-100 text-sm">
               {group.lessons.map((l) => {
                 const past = l.endsAt <= now;
@@ -155,6 +188,7 @@ export default async function GroupPage({ params }: PageProps<"/dashboard/groups
                       {(l.teacherId !== group.teacherId || l.roomId !== group.roomId) && (
                         <span className="text-gray-500">{l.teacher?.name ?? "без преподавателя"} · {l.room?.name}</span>
                       )}
+                      <span className="text-gray-500">{fmtHours(minutesBetween(l.startsAt, l.endsAt))}</span>
                       <span className="text-gray-400">{l._count.attendances} чел.</span>
                       {cancelled ? <Badge tone="red">отменено</Badge> : l.cardSubmittedAt ? <Badge tone="green">проведено</Badge> : awaiting ? <Badge tone="amber">ждёт карточку</Badge> : null}
                     </span>
@@ -162,7 +196,43 @@ export default async function GroupPage({ params }: PageProps<"/dashboard/groups
                 );
               })}
             </ol>
+            {hours.unplaced >= SLOT_MIN && (
+              <ActionForm action={addGroupLesson} className="mt-4 flex flex-wrap items-end gap-2 border-t border-gray-100 pt-4">
+                <input type="hidden" name="groupId" value={group.id} />
+                <label className="flex flex-col gap-1 text-sm"><span className="font-medium text-gray-700">Добавить занятие</span>
+                  <DateInput name="date" required defaultValue={suggest.date} min={todayLocal()} className={`${inputCls} !w-48`} />
+                </label>
+                <label className="flex flex-col gap-1 text-sm"><span className="font-medium text-gray-700">Начало</span>
+                  <TimeInput name="time" required defaultValue={suggest.time} className={`${inputCls} !w-28`} />
+                </label>
+                <label className="flex flex-col gap-1 text-sm"><span className="font-medium text-gray-700">Длится</span>
+                  <Select
+                    name="minutes"
+                    defaultValue={String(suggest.minutes)}
+                    search={false}
+                    minWidth={104}
+                    className={`${inputCls} !w-28`}
+                    options={Array.from({ length: Math.min(16, Math.floor(hours.unplaced / SLOT_MIN)) }, (_, i) => ({ value: String((i + 1) * SLOT_MIN), label: fmtHours((i + 1) * SLOT_MIN) }))}
+                  />
+                </label>
+                <SubmitButton variant="secondary">Добавить</SubmitButton>
+                <p className="w-full text-xs text-gray-500">Из нерасставленных {fmtHours(hours.unplaced)}. Студенты группы записываются на занятие сразу.</p>
+              </ActionForm>
+            )}
           </Card>
+
+          {group.changes.length > 0 && (
+            <Card title="Изменения расписания">
+              <ul className="divide-y divide-gray-100 text-sm">
+                {group.changes.map((c) => (
+                  <li key={c.id} className="py-2">
+                    <p>{c.summary}</p>
+                    <p className="text-xs text-gray-400">{fmtDateTime(c.createdAt)} · {c.author?.name ?? "—"}</p>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
         </div>
 
         <Card title="Настройки группы" className="h-fit">

@@ -41,6 +41,7 @@ model User {
   refunds Refund[] @relation("RefundAuthor")
   cards   Lesson[] @relation("CardSubmitter")
   tasks   Task[]   @relation("TaskAuthor")
+  scheduleChanges ScheduleChange[] @relation("ScheduleChangeAuthor")
 
   leads        Lead[]      @relation("LeadResponsible")
   leadEvents   LeadEvent[] @relation("LeadEventAuthor")
@@ -109,6 +110,7 @@ model Branch {
   managers     User[]                @relation("BranchManagers")
   availability TeacherAvailability[]
   tasks        Task[]
+  scheduleChanges ScheduleChange[]
 
   createdAt DateTime @default(now())
 }
@@ -133,7 +135,7 @@ model Teacher {
   id         String  @id @default(cuid())
   name       String
   phone      String?
-  /// Pay per academic hour, in tenge.
+  /// Pay per hour of work (60 minutes), in tenge.
   hourlyRate Int     @default(0)
   canTheory  Boolean @default(true)
   canDriving Boolean @default(true)
@@ -206,12 +208,35 @@ model Group {
   /// ISO weekdays, 1 = Monday … 7 = Sunday.
   weekdays      Int[]
   lessonCount   Int
+  /// Curriculum length in minutes (school rule: a theory course is 12 hours). The lessons
+  /// are packets of these minutes; planned/conducted/unplaced are always summed from them.
+  totalMinutes  Int      @default(720)
 
   memberships GroupMembership[]
   lessons     Lesson[]
   tasks       Task[]
+  changes     ScheduleChange[]
 
   createdAt DateTime @default(now())
+}
+
+/// Who changed the schedule and how — lessons moved, resized, added, cancelled, re-planned.
+model ScheduleChange {
+  id       String  @id @default(cuid())
+  branchId String
+  branch   Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  lessonId String?
+  lesson   Lesson? @relation(fields: [lessonId], references: [id], onDelete: SetNull)
+  groupId  String?
+  group    Group?  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  authorId String?
+  author   User?   @relation("ScheduleChangeAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  summary  String
+
+  createdAt DateTime @default(now())
+
+  @@index([groupId, createdAt])
+  @@index([lessonId])
 }
 
 /// History of a student's stays in groups. `leftAt = null` is the current group.
@@ -272,6 +297,7 @@ model Lesson {
 
   attendances Attendance[]
   tasks       Task[]
+  changes     ScheduleChange[]
 
   createdAt DateTime @default(now())
 
@@ -355,7 +381,8 @@ model Sale {
   packageName String?
 
   theoryFormat    TheoryFormat @default(NONE)
-  theoryClasses   Int     @default(0)
+  /// Minutes of group theory bought with this order (a course is 12 hours).
+  theoryMinutes   Int     @default(0)
   /// Autodrom hours with an instructor.
   drivingClasses  Int     @default(0)
   cityHours       Int     @default(0)
@@ -425,7 +452,7 @@ model Refund {
   student        Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
   authorId       String?
   author         User?   @relation("RefundAuthor", fields: [authorId], references: [id], onDelete: SetNull)
-  theoryClasses  Int     @default(0)
+  theoryMinutes  Int     @default(0)
   drivingClasses Int     @default(0)
   amount         Int
   reason         String?

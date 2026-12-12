@@ -1,5 +1,10 @@
+import { MAX_LESSON_MIN } from "@/lib/lms/schedule";
+import { fmtHours, SLOT_MIN } from "@/lib/lms/time";
 import { DateInput, Select, TimeInput } from "./controls";
 import { Field, inputCls } from "./ui";
+
+/** Lesson lengths on the 30-minute grid, up to the longest lesson allowed. */
+const LENGTHS = Array.from({ length: MAX_LESSON_MIN / SLOT_MIN }, (_, i) => (i + 1) * SLOT_MIN);
 
 type Opt = { id: string; name: string };
 
@@ -79,8 +84,8 @@ export function DateTimeFields({ date, time, duration, showDuration = true }: { 
         <TimeInput name="time" defaultValue={time} required />
       </Field>
       {showDuration && (
-        <Field label="Длительность, мин">
-          <input type="number" name="durationMin" min={30} step={30} defaultValue={duration ?? 60} required className={inputCls} />
+        <Field label="Длительность">
+          <Select name="durationMin" defaultValue={String(duration ?? 60)} search={false} required options={[...new Set([...LENGTHS, duration ?? 60])].sort((a, b) => a - b).map((m) => ({ value: String(m), label: fmtHours(m) }))} />
         </Field>
       )}
     </div>

@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { branchFilter, canManageBranch, canSee, requireSection } from "@/lib/lms/access";
 import { computeBalance, type KindBalance } from "@/lib/lms/balance";
 import { CERT_LABEL, certState, contentsText, ORDER_STATUS_LABEL, orderState } from "@/lib/lms/pricing";
-import { addDays, fmtDate, fmtDateTime, fmtMoney, fmtRange, todayLocal } from "@/lib/lms/time";
+import { addDays, fmtDate, fmtDateTime, fmtHours, fmtMoney, fmtRange, hoursNumber, todayLocal } from "@/lib/lms/time";
 import { addStudentToGroup, removeStudentFromGroup } from "../../_actions/groups";
 import { createDrivingLesson } from "../../_actions/lessons";
 import { createRefund, deleteStudent, updateStudent } from "../../_actions/students";
@@ -92,7 +92,7 @@ export default async function StudentPage({ params }: PageProps<"/dashboard/stud
       )}
 
       <div className="mb-6 grid gap-4 md:grid-cols-2">
-        <BalanceCard title="Теория (занятия в группе)" b={balance.theory} />
+        <BalanceCard title="Теория в группе (часы)" b={balance.theory} />
         <BalanceCard title="Автодром с инструктором (часы)" b={balance.driving} />
       </div>
 
@@ -208,7 +208,7 @@ export default async function StudentPage({ params }: PageProps<"/dashboard/stud
                 <div>
                   <SubmitButton>Записать</SubmitButton>
                 </div>
-                <p className="text-xs text-gray-500">Свободно для записи: {Math.max(0, balance.driving.available)}</p>
+                <p className="text-xs text-gray-500">Свободно для записи: {fmtHours(Math.max(0, balance.driving.available))}</p>
               </ActionForm>
             </Card>
           )}
@@ -227,15 +227,15 @@ export default async function StudentPage({ params }: PageProps<"/dashboard/stud
             )}
           </Card>
 
-          <Card title="Возврат неиспользованных занятий">
+          <Card title="Возврат неиспользованных часов">
             <ActionForm action={createRefund} resetOnSuccess>
               <input type="hidden" name="studentId" value={student.id} />
               <div className="grid grid-cols-2 gap-3">
-                <Field label="Теория" hint={`до ${Math.max(0, balance.theory.available)}`}>
-                  <input name="theoryClasses" type="number" min={0} max={Math.max(0, balance.theory.available)} defaultValue={0} className={inputCls} />
+                <Field label="Теория, ч" hint={`до ${hoursNumber(Math.max(0, balance.theory.available))}`}>
+                  <input name="theoryHours" type="number" min={0} step={0.5} max={Math.max(0, balance.theory.available) / 60} defaultValue={0} className={inputCls} />
                 </Field>
-                <Field label="Вождение" hint={`до ${Math.max(0, balance.driving.available)}`}>
-                  <input name="drivingClasses" type="number" min={0} max={Math.max(0, balance.driving.available)} defaultValue={0} className={inputCls} />
+                <Field label="Вождение, ч" hint={`до ${hoursNumber(Math.max(0, balance.driving.available))}`}>
+                  <input name="drivingClasses" type="number" min={0} max={Math.floor(Math.max(0, balance.driving.available) / 60)} defaultValue={0} className={inputCls} />
                 </Field>
               </div>
               <Field label="Сумма возврата, ₸"><input name="amount" type="number" min={0} required className={inputCls} /></Field>
@@ -248,7 +248,7 @@ export default async function StudentPage({ params }: PageProps<"/dashboard/stud
                   <li key={r.id} className="py-2">
                     <p className="font-medium">−{fmtMoney(r.amount)}</p>
                     <p className="text-gray-500">
-                      {[r.theoryClasses && `теория ×${r.theoryClasses}`, r.drivingClasses && `вождение ×${r.drivingClasses}`].filter(Boolean).join(", ")}
+                      {[r.theoryMinutes && `теория ${fmtHours(r.theoryMinutes)}`, r.drivingClasses && `вождение ${r.drivingClasses} ч`].filter(Boolean).join(", ")}
                       {r.reason && ` · ${r.reason}`}
                     </p>
                     <p className="text-xs text-gray-400">{fmtDateTime(r.createdAt)} · {r.author?.name ?? "—"}</p>
@@ -265,16 +265,16 @@ export default async function StudentPage({ params }: PageProps<"/dashboard/stud
 
 function BalanceCard({ title, b }: { title: string; b: KindBalance }) {
   const cells = [
-    ["Куплено", b.purchased - b.refunded],
-    ["Списано", b.used],
-    ["Забронировано", b.scheduled],
-    ["Можно записать", Math.max(0, b.available)],
+    ["Куплено", hoursNumber(b.purchased - b.refunded)],
+    ["Списано", hoursNumber(b.used)],
+    ["Забронировано", hoursNumber(b.scheduled)],
+    ["Можно записать", hoursNumber(Math.max(0, b.available))],
   ] as const;
   return (
     <div className="rounded-2xl border border-gray-200 bg-white p-5">
       <div className="flex items-baseline justify-between">
         <p className="text-sm font-semibold">{title}</p>
-        <p className="text-sm text-gray-500">осталось <span className="text-lg font-semibold text-gray-900">{b.remaining}</span></p>
+        <p className="text-sm text-gray-500">осталось <span className="text-lg font-semibold text-gray-900">{fmtHours(b.remaining)}</span></p>
       </div>
       <div className="mt-3 grid grid-cols-4 gap-2 text-center">
         {cells.map(([label, v]) => (
@@ -284,7 +284,7 @@ function BalanceCard({ title, b }: { title: string; b: KindBalance }) {
           </div>
         ))}
       </div>
-      {b.available < 0 && <p className="mt-2 text-xs text-amber-700">Запланировано на {-b.available} больше, чем оплачено</p>}
+      {b.available < 0 && <p className="mt-2 text-xs text-amber-700">Запланировано на {fmtHours(-b.available)} больше, чем оплачено</p>}
     </div>
   );
 }

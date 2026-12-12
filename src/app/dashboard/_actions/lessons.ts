@@ -1,13 +1,15 @@
 "use server";
 
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
 import { refresh } from "next/cache";
 import { prisma } from "@/lib/prisma";
-import { assertBranch, canManageBranch, requireRole, type Viewer } from "@/lib/lms/access";
+import { AccessError, assertBranch, canManageBranch, requireRole, type Viewer } from "@/lib/lms/access";
+import { rosterCovers } from "@/lib/lms/availability";
 import { assertBookable, bookTrial, scheduleTx } from "@/lib/lms/booking";
+import { logChange, syncGroup, unplacedMinutes } from "@/lib/lms/course";
 import { getBalance } from "@/lib/lms/queries";
-import { TRIAL_MINUTES } from "@/lib/lms/schedule";
-import { fmtDateTime, parseLocal } from "@/lib/lms/time";
+import { MAX_LESSON_MIN, TRIAL_MINUTES, type Slot } from "@/lib/lms/schedule";
+import { fmtDateTime, fmtHours, fmtRange, minutesBetween, parseLocal, SLOT_MIN } from "@/lib/lms/time";
 import { leadProgress } from "@/lib/crm/automation";
 import { date, formAction, int, opt, req, str, time, UserError } from "./util";
 
@@ -30,7 +32,7 @@ export const createDrivingLesson = formAction(async (fd) => {
   const lesson = await scheduleTx(async (tx) => {
     await assertBookable({ branchId, slots: [slot], teacherId: teacher.id, studentIds: [studentId] }, tx);
     const b = await getBalance(studentId, tx);
-    if (b.driving.available < 1) throw new UserError("У студента нет свободных оплаченных занятий вождения");
+    if (b.driving.available < minutesBetween(slot.startsAt, slot.endsAt)) throw new UserError("У студента не хватает оплаченных часов вождения");
     return tx.lesson.create({
       data: { type: "DRIVING", ...slot, branchId, teacherId: teacher.id, notes: opt(fd, "notes"), attendances: { create: { studentId } } },
     });
@@ -64,44 +66,144 @@ async function loadEditable(viewer: Viewer, id: string) {
   return lesson;
 }
 
-/** Reschedule a single upcoming lesson / change its teacher or room. */
+type Editable = Awaited<ReturnType<typeof loadEditable>>;
+
+/**
+ * The one way an existing lesson changes its time, length, room or teacher — used by the lesson
+ * form and by dragging on the schedule, so both obey the same rules:
+ *   • only a lesson that has not started, is not cancelled and has no attendance card;
+ *   • the general booking check (grid, branch hours, room, teacher, every student);
+ *   • a trial stays 30 minutes, in a trial room, with a teacher who is on the roster then;
+ *   • a group lesson can only grow into hours of its course that are not on the schedule;
+ *   • the change is written to the schedule log.
+ */
+async function reschedule(viewer: Viewer, lesson: Editable, to: { slot: Slot; teacherId: string | null; roomId: string | null; notes?: string | null }) {
+  const now = new Date();
+  if (lesson.status === "CANCELLED") throw new UserError("Занятие отменено — сначала верните его в расписание");
+  if (lesson.cardSubmittedAt) throw new UserError("По занятию сдана карточка посещаемости — его нельзя менять");
+  if (lesson.startsAt <= now) throw new UserError(lesson.endsAt <= now ? "Занятие уже прошло — его нельзя перенести" : "Занятие уже идёт — его нельзя перенести");
+  if (to.slot.startsAt < now) throw new UserError("Нельзя перенести в прошлое");
+  const minutes = minutesBetween(to.slot.startsAt, to.slot.endsAt);
+  if (minutes > MAX_LESSON_MIN) throw new UserError(`Занятие не может быть длиннее ${MAX_LESSON_MIN / 60} часов`);
+  if (lesson.type === "TRIAL" && minutes !== TRIAL_MINUTES) throw new UserError(`Пробное занятие длится ${TRIAL_MINUTES} минут`);
+  if (!to.teacherId && lesson.type !== "THEORY") throw new UserError("Нужен преподаватель");
+  if (lesson.type === "THEORY" && !to.roomId) throw new UserError("Групповому занятию нужна аудитория");
+
+  await scheduleTx(async (tx) => {
+    // Somebody else may have changed it while this page was open.
+    const fresh = await tx.lesson.findUniqueOrThrow({ where: { id: lesson.id }, select: { startsAt: true, endsAt: true, roomId: true, status: true, cardSubmittedAt: true } });
+    if (fresh.startsAt.getTime() !== lesson.startsAt.getTime() || fresh.endsAt.getTime() !== lesson.endsAt.getTime() || fresh.roomId !== lesson.roomId || fresh.status !== lesson.status || fresh.cardSubmittedAt) {
+      throw new UserError("Это занятие только что изменил кто-то другой — расписание обновлено, попробуйте ещё раз");
+    }
+    await assertBookable(
+      { branchId: lesson.branchId, slots: [to.slot], teacherId: to.teacherId, roomId: to.roomId, studentIds: lesson.attendances.map((a) => a.studentId), excludeLessonIds: [lesson.id] },
+      tx,
+    );
+    if (lesson.type === "TRIAL") {
+      const room = to.roomId ? await tx.room.findUnique({ where: { id: to.roomId }, select: { name: true, trialPriority: true } }) : null;
+      if (!room) throw new UserError("Пробному занятию нужна аудитория");
+      if (room.trialPriority === null) throw new UserError(`Аудитория «${room.name}» не для пробных занятий`);
+      const roster = await tx.teacherAvailability.findMany({ where: { branchId: lesson.branchId, teacherId: to.teacherId! } });
+      if (!rosterCovers(roster, to.teacherId!, to.slot)) throw new UserError("Преподаватель не работает по графику в это время");
+    }
+    if (lesson.groupId) {
+      const grow = minutes - minutesBetween(lesson.startsAt, lesson.endsAt);
+      const free = await unplacedMinutes(tx, lesson.groupId);
+      if (grow > free) {
+        throw new UserError(
+          free < SLOT_MIN
+            ? "Все часы курса уже стоят в расписании — чтобы удлинить это занятие, сначала сократите или отмените другое"
+            : `В курсе не расставлено только ${fmtHours(free)} — занятие нельзя удлинить на ${fmtHours(grow)}`,
+        );
+      }
+    }
+    await tx.lesson.update({ where: { id: lesson.id }, data: { ...to.slot, teacherId: to.teacherId, roomId: to.roomId, ...(to.notes !== undefined ? { notes: to.notes } : {}) } });
+    if (lesson.groupId) await syncGroup(tx, lesson.groupId);
+
+    const what: string[] = [];
+    if (to.slot.startsAt.getTime() !== lesson.startsAt.getTime() || to.slot.endsAt.getTime() !== lesson.endsAt.getTime()) what.push(`${fmtRange(lesson.startsAt, lesson.endsAt)} → ${fmtRange(to.slot.startsAt, to.slot.endsAt)}`);
+    if (to.roomId !== lesson.roomId) {
+      const names = new Map((await tx.room.findMany({ where: { id: { in: [lesson.roomId, to.roomId].filter((x): x is string => !!x) } }, select: { id: true, name: true } })).map((r) => [r.id, r.name]));
+      what.push(`аудитория: ${names.get(lesson.roomId ?? "") ?? "—"} → ${names.get(to.roomId ?? "") ?? "—"}`);
+    }
+    if (to.teacherId !== lesson.teacherId) what.push("сменён преподаватель");
+    if (what.length) await logChange(tx, { branchId: lesson.branchId, lessonId: lesson.id, groupId: lesson.groupId, authorId: viewer.id, summary: `Занятие перенесено: ${what.join("; ")}` });
+  });
+}
+
+/** Reschedule a single upcoming lesson / change its teacher or room (the lesson page form). */
 export const updateLesson = formAction(async (fd) => {
   const viewer = await requireRole("ADMIN", "BRANCH_MANAGER", "SALES");
   const lesson = await loadEditable(viewer, req(fd, "id", "id"));
-  if (lesson.endsAt <= new Date()) throw new UserError("Занятие уже прошло — его нельзя перенести");
   const duration = lesson.type === "TRIAL" ? TRIAL_MINUTES : int(fd, "durationMin", { min: 30, label: "Длительность" });
-  const slot = slotFrom(fd, duration);
-  if (slot.startsAt < new Date()) throw new UserError("Нельзя перенести в прошлое");
-  const teacherId = opt(fd, "teacherId");
-  if (!teacherId && lesson.type !== "THEORY") throw new UserError("Нужен преподаватель");
-  const roomId = opt(fd, "roomId");
-  if (lesson.type === "THEORY" && !roomId) throw new UserError("Групповому занятию нужна аудитория");
-
-  await scheduleTx(async (tx) => {
-    await assertBookable(
-      { branchId: lesson.branchId, slots: [slot], teacherId, roomId, studentIds: lesson.attendances.map((a) => a.studentId), excludeLessonIds: [lesson.id] },
-      tx,
-    );
-    await tx.lesson.update({ where: { id: lesson.id }, data: { ...slot, teacherId, roomId, notes: opt(fd, "notes") } });
-  });
+  await reschedule(viewer, lesson, { slot: slotFrom(fd, duration), teacherId: opt(fd, "teacherId"), roomId: opt(fd, "roomId"), notes: opt(fd, "notes") });
   refresh();
   return { message: "Сохранено" };
 });
+
+/**
+ * Dragging on the schedule grid. The browser only says where the block was dropped; whether
+ * that is allowed is decided here. `seen` is what the page showed, so a stale page can't
+ * overwrite somebody else's change.
+ */
+export async function moveLesson(input: {
+  id: string;
+  /** New day and start, Almaty wall clock. */
+  date: string;
+  time: string;
+  minutes: number;
+  /** New room, or null for a lesson without a room. */
+  roomId: string | null;
+  seen: { startsAt: string; endsAt: string; roomId: string | null };
+}): Promise<{ error?: string }> {
+  try {
+    const viewer = await requireRole("ADMIN", "BRANCH_MANAGER", "SALES");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(input.date)) || !/^\d{2}:\d{2}$/.test(String(input.time)) || !Number.isInteger(input.minutes) || input.minutes < 30) {
+      throw new UserError("Не получилось понять, куда перенести занятие");
+    }
+    const lesson = await loadEditable(viewer, String(input.id));
+    if (new Date(input.seen.startsAt).getTime() !== lesson.startsAt.getTime() || new Date(input.seen.endsAt).getTime() !== lesson.endsAt.getTime() || (input.seen.roomId ?? null) !== lesson.roomId) {
+      throw new UserError("Это занятие только что изменил кто-то другой — расписание обновлено, попробуйте ещё раз");
+    }
+    const startsAt = parseLocal(input.date, input.time);
+    await reschedule(viewer, lesson, { slot: { startsAt, endsAt: new Date(startsAt.getTime() + input.minutes * 60_000) }, teacherId: lesson.teacherId, roomId: input.roomId ? String(input.roomId) : null });
+    return {};
+  } catch (e) {
+    unstable_rethrow(e);
+    if (e instanceof UserError || e instanceof AccessError) return { error: e.message };
+    console.error(e);
+    return { error: "Что-то пошло не так. Попробуйте ещё раз." };
+  } finally {
+    refresh();
+  }
+}
 
 export const setLessonStatus = formAction(async (fd) => {
   const viewer = await requireRole("ADMIN", "BRANCH_MANAGER", "SALES");
   const lesson = await loadEditable(viewer, req(fd, "id", "id"));
   if (lesson.cardSubmittedAt) throw new UserError("По занятию уже сдана карточка посещаемости — отменить нельзя");
   const status = str(fd, "status") === "CANCELLED" ? "CANCELLED" : "SCHEDULED";
+  if (status === lesson.status) return null;
   await scheduleTx(async (tx) => {
     if (status === "SCHEDULED") {
-      // Restoring puts it back on the schedule — the slot must still be free.
+      // Restoring puts it back on the schedule — the slot must still be free…
       await assertBookable(
         { branchId: lesson.branchId, slots: [lesson], teacherId: lesson.teacherId, roomId: lesson.roomId, studentIds: lesson.attendances.map((a) => a.studentId), excludeLessonIds: [lesson.id] },
         tx,
       );
+      // …and its hours must not have been given to other lessons of the course meanwhile.
+      if (lesson.groupId) {
+        const free = await unplacedMinutes(tx, lesson.groupId);
+        const need = minutesBetween(lesson.startsAt, lesson.endsAt);
+        if (need > free) throw new UserError(`Часы этого занятия уже расставлены по другим: в курсе свободно ${fmtHours(Math.max(0, free))}, нужно ${fmtHours(need)}`);
+      }
     }
     await tx.lesson.update({ where: { id: lesson.id }, data: { status } });
+    if (lesson.groupId) await syncGroup(tx, lesson.groupId);
+    await logChange(tx, {
+      branchId: lesson.branchId, lessonId: lesson.id, groupId: lesson.groupId, authorId: viewer.id,
+      summary: status === "CANCELLED" ? `Занятие ${fmtRange(lesson.startsAt, lesson.endsAt)} отменено${lesson.groupId ? ` — ${fmtHours(minutesBetween(lesson.startsAt, lesson.endsAt))} вернулись в курс` : ""}` : `Занятие ${fmtRange(lesson.startsAt, lesson.endsAt)} возвращено в расписание`,
+    });
   });
   refresh();
   return null;

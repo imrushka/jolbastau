@@ -1,49 +1,124 @@
-import { addDays, localParts, parseLocal, weekdayOf } from "./time";
+import { addDays, localParts, parseLocal, SLOT_MIN, timeToMinutes, weekdayOf } from "./time";
 
 /** Trial classes always last 30 minutes. */
 export const TRIAL_MINUTES = 30;
 
-export interface GroupScheduleInput {
-  /** Date of the first lesson, YYYY-MM-DD (Almaty). */
-  firstDate: string;
-  /** Regular start time, HH:mm (Almaty). */
-  startTime: string;
-  durationMin: number;
-  /** ISO weekdays the group meets on, 1 = Monday … 7 = Sunday. */
-  weekdays: number[];
-  lessonCount: number;
-}
+/** School rule: every theory course is 12 hours. Orders give this much; a group teaches this much. */
+export const THEORY_COURSE_MIN = 12 * 60;
+/** One lesson can't be longer than this. */
+export const MAX_LESSON_MIN = 8 * 60;
 
 export interface Slot {
   startsAt: Date;
   endsAt: Date;
 }
 
-/**
- * The first lesson is always on `firstDate`; every following lesson falls on the next
- * selected weekday, at the regular time, until `lessonCount` lessons exist.
- */
-export function generateGroupSlots(input: GroupScheduleInput): Slot[] {
-  const { firstDate, startTime, durationMin, lessonCount } = input;
-  const weekdays = new Set(input.weekdays);
-  if (lessonCount < 1) return [];
-  if (weekdays.size === 0 && lessonCount > 1) throw new Error("Выберите дни недели");
-  if (durationMin <= 0) throw new Error("Длительность должна быть больше нуля");
+/** One lesson of a course plan, in Almaty wall-clock terms. */
+export interface PlannedLesson {
+  /** YYYY-MM-DD */
+  date: string;
+  /** HH:mm */
+  startTime: string;
+  minutes: number;
+}
 
-  const slots: Slot[] = [];
-  let date = firstDate;
-  while (slots.length < lessonCount) {
-    if (slots.length === 0 || weekdays.has(weekdayOf(date))) {
-      const startsAt = parseLocal(date, startTime);
-      slots.push({ startsAt, endsAt: new Date(startsAt.getTime() + durationMin * 60_000) });
+/** "On this weekday the group meets at this time for this long." Several per weekday are allowed. */
+export interface DayPattern {
+  /** ISO weekday, 1 = Monday … 7 = Sunday. */
+  weekday: number;
+  startTime: string;
+  minutes: number;
+}
+
+export interface PlanInput {
+  /** Plan from this date on (the first lesson is the first matching weekday, this day included). */
+  fromDate: string;
+  days: DayPattern[];
+  /** Minutes to place. The last lesson is cut short if less than a full one is left. */
+  minutes: number;
+  /** Dates to leave out (holidays). */
+  skip?: string[];
+}
+
+/**
+ * Lays the given minutes out as lessons: walks the calendar from `fromDate`, puts a lesson on
+ * every weekday that has a pattern, and stops when the minutes run out.
+ */
+export function planLessons(input: PlanInput): PlannedLesson[] {
+  const days = input.days.filter((d) => d.minutes > 0).sort((a, b) => a.startTime.localeCompare(b.startTime));
+  if (input.minutes <= 0 || days.length === 0) return [];
+  const skip = new Set(input.skip ?? []);
+  const out: PlannedLesson[] = [];
+  let left = input.minutes;
+  let date = input.fromDate;
+  for (let i = 0; i < 730 && left > 0; i++, date = addDays(date, 1)) {
+    if (skip.has(date)) continue;
+    const wd = weekdayOf(date);
+    for (const d of days) {
+      if (d.weekday !== wd || left <= 0) continue;
+      const minutes = Math.min(d.minutes, left);
+      out.push({ date, startTime: d.startTime, minutes });
+      left -= minutes;
     }
-    date = addDays(date, 1);
   }
-  return slots;
+  return out;
+}
+
+export const plannedSlot = (l: PlannedLesson): Slot => {
+  const startsAt = parseLocal(l.date, l.startTime);
+  return { startsAt, endsAt: new Date(startsAt.getTime() + l.minutes * 60_000) };
+};
+
+export const planMinutes = (lessons: { minutes: number }[]) => lessons.reduce((n, l) => n + l.minutes, 0);
+
+/**
+ * Problems of a plan that don't need the database: grid, length, order, overlap between its
+ * own lessons, and the course budget. Returns messages for people; empty = fine.
+ */
+export function planProblems(lessons: PlannedLesson[], budgetMinutes: number): string[] {
+  const out: string[] = [];
+  if (lessons.length === 0) return ["В расписании нет ни одного занятия"];
+  const slots: Slot[] = [];
+  lessons.forEach((l, i) => {
+    const n = i + 1;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(l.date) || !/^\d{2}:\d{2}$/.test(l.startTime)) return out.push(`Занятие ${n}: укажите дату и время`);
+    if (!Number.isInteger(l.minutes) || l.minutes < SLOT_MIN || l.minutes % SLOT_MIN !== 0) out.push(`Занятие ${n}: длительность должна быть кратна ${SLOT_MIN} минутам`);
+    else if (l.minutes > MAX_LESSON_MIN) out.push(`Занятие ${n}: не длиннее ${MAX_LESSON_MIN / 60} часов`);
+    if (timeToMinutes(l.startTime) % SLOT_MIN !== 0) out.push(`Занятие ${n}: начало должно быть в :00 или :30`);
+    slots.push(plannedSlot(l));
+  });
+  if (out.length) return out;
+  const sorted = slots.map((s, i) => ({ s, n: i + 1 })).sort((a, b) => a.s.startsAt.getTime() - b.s.startsAt.getTime());
+  for (let i = 1; i < sorted.length; i++) {
+    if (overlaps(sorted[i - 1].s, sorted[i].s)) out.push(`Занятия ${sorted[i - 1].n} и ${sorted[i].n} пересекаются между собой`);
+  }
+  const total = planMinutes(lessons);
+  if (total > budgetMinutes) out.push(`Расставлено ${total / 60} ч, а в курсе осталось только ${budgetMinutes / 60} ч`);
+  return out;
 }
 
 export function overlaps(a: Slot, b: Slot): boolean {
   return a.startsAt < b.endsAt && b.startsAt < a.endsAt;
+}
+
+/**
+ * Where a course stands, summed from its lessons (cancelled ones give their time back):
+ * conducted = card submitted, planned = on the schedule without a card yet,
+ * unplaced = hours of the curriculum that are not on the schedule at all.
+ */
+export function courseHours(
+  totalMinutes: number,
+  lessons: { startsAt: Date; endsAt: Date; status: "SCHEDULED" | "CANCELLED"; cardSubmittedAt: Date | null }[],
+): { total: number; conducted: number; planned: number; placed: number; unplaced: number } {
+  let conducted = 0;
+  let planned = 0;
+  for (const l of lessons) {
+    if (l.status === "CANCELLED") continue;
+    const m = Math.round((l.endsAt.getTime() - l.startsAt.getTime()) / 60_000);
+    if (l.cardSubmittedAt) conducted += m;
+    else planned += m;
+  }
+  return { total: totalMinutes, conducted, planned, placed: conducted + planned, unplaced: totalMinutes - conducted - planned };
 }
 
 /** Groups need a teacher before they start; warn from 7 days out. */

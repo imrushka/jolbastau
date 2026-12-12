@@ -10,7 +10,7 @@ const ITEMS = [
 ] as const;
 
 /** Edits a copy of the current prices; saving it makes a new version. */
-export function PriceEditor({ initial, online, maxDiscountPct }: { initial: PriceData; online: boolean; maxDiscountPct: number }) {
+export function PriceEditor({ initial, maxDiscountPct }: { initial: PriceData; maxDiscountPct: number }) {
   const [d, setD] = useState<PriceData>(initial);
   const n = (v: string) => Math.max(0, Math.floor(Number(v) || 0));
   const setPack = (i: number, patch: Partial<PricePackage>) => setD((v) => ({ ...v, packages: v.packages.map((p, j) => (j === i ? { ...p, ...patch } : p)) }));
@@ -23,9 +23,6 @@ export function PriceEditor({ initial, online, maxDiscountPct }: { initial: Pric
         {ITEMS.map(([key, label]) => (
           <Field key={key} label={label}><input type="number" min={0} value={d[key]} onChange={(e) => setD({ ...d, [key]: n(e.target.value) })} className={inputCls} /></Field>
         ))}
-        {!online && (
-          <Field label="Занятий в курсе теории" hint="столько занятий получает студент"><input type="number" min={0} value={d.theoryLessons} onChange={(e) => setD({ ...d, theoryLessons: n(e.target.value) })} className={inputCls} /></Field>
-        )}
         <Field label="Скидка «сегодня», %" hint={`в день пробного; не больше ${maxDiscountPct}%`}><input type="number" min={0} max={maxDiscountPct} value={d.todayDiscountPct} onChange={(e) => setD({ ...d, todayDiscountPct: n(e.target.value) })} className={inputCls} /></Field>
       </div>
 

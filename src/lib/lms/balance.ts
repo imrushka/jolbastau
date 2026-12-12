@@ -1,11 +1,17 @@
 export type ClassKind = "theory" | "driving";
 
+/**
+ * Everything is counted in MINUTES, from the same lessons the schedule shows:
+ * what was bought (orders), what was taught (lessons with a submitted card) and what is
+ * booked ahead. Show the numbers to people with fmtHours().
+ */
 export interface BalanceInput {
-  sales: { theoryClasses: number; drivingClasses: number }[];
-  refunds: { theoryClasses: number; drivingClasses: number }[];
+  /** theoryMinutes: group theory bought. drivingClasses: autodrom hours with an instructor. */
+  sales: { theoryMinutes: number; drivingClasses: number }[];
+  refunds: { theoryMinutes: number; drivingClasses: number }[];
   attendances: {
     status: "EXPECTED" | "PRESENT" | "ABSENT" | "EXCUSED";
-    lesson: { type: "THEORY" | "DRIVING" | "TRIAL"; status: "SCHEDULED" | "CANCELLED"; cardSubmittedAt: Date | null };
+    lesson: { type: "THEORY" | "DRIVING" | "TRIAL"; status: "SCHEDULED" | "CANCELLED"; cardSubmittedAt: Date | null; startsAt: Date; endsAt: Date };
   }[];
 }
 
@@ -27,28 +33,29 @@ export type Balance = Record<ClassKind, KindBalance>;
 const KIND: Record<string, ClassKind | undefined> = { THEORY: "theory", DRIVING: "driving" };
 
 /**
- * A class is deducted only when the teacher's attendance card says the student was
- * present or absent. Until the card is in, the booking just reserves the class.
+ * A lesson's minutes are deducted only when the teacher's attendance card says the student
+ * was present or absent. Until the card is in, the booking just reserves them.
  */
 export function computeBalance(input: BalanceInput): Balance {
   const empty = (): KindBalance => ({ purchased: 0, refunded: 0, used: 0, scheduled: 0, remaining: 0, available: 0 });
   const b: Balance = { theory: empty(), driving: empty() };
 
   for (const s of input.sales) {
-    b.theory.purchased += s.theoryClasses;
-    b.driving.purchased += s.drivingClasses;
+    b.theory.purchased += s.theoryMinutes;
+    b.driving.purchased += s.drivingClasses * 60;
   }
   for (const r of input.refunds) {
-    b.theory.refunded += r.theoryClasses;
-    b.driving.refunded += r.drivingClasses;
+    b.theory.refunded += r.theoryMinutes;
+    b.driving.refunded += r.drivingClasses * 60;
   }
   for (const a of input.attendances) {
     const kind = KIND[a.lesson.type]; // trial classes are free
     if (!kind || a.lesson.status === "CANCELLED" || a.status === "EXCUSED") continue;
+    const minutes = Math.round((a.lesson.endsAt.getTime() - a.lesson.startsAt.getTime()) / 60_000);
     if (a.lesson.cardSubmittedAt) {
-      if (a.status === "PRESENT" || a.status === "ABSENT") b[kind].used += 1;
+      if (a.status === "PRESENT" || a.status === "ABSENT") b[kind].used += minutes;
     } else {
-      b[kind].scheduled += 1;
+      b[kind].scheduled += minutes;
     }
   }
   for (const k of ["theory", "driving"] as const) {

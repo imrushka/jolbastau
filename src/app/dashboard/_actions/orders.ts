@@ -7,6 +7,7 @@ import { assertBranch, requireRole, type Viewer } from "@/lib/lms/access";
 import { emit } from "@/lib/crm/bus";
 import { cancelOrder, cancelPayment, currentPriceList, launchCert, lockSale, receiveCert, recordPayment, resolveLead, syncLead } from "@/lib/lms/orders";
 import { MIN_PAYMENT, orderState, parsePrices, priceOrder, type OrderInput, type PriceData } from "@/lib/lms/pricing";
+import { THEORY_COURSE_MIN } from "@/lib/lms/schedule";
 import { fmtMoney } from "@/lib/lms/time";
 import { bool, formAction, int, opt, req, str, UserError } from "./util";
 
@@ -41,7 +42,8 @@ function orderData(fd: FormData, prices: PriceData, branch: { online: boolean; m
     packageId: price.packageName ? input.packageId : null,
     packageName: price.packageName,
     theoryFormat: price.theory ? (branch.online ? "ONLINE" : "OFFLINE") : "NONE",
-    theoryClasses: price.theory && !branch.online ? prices.theoryLessons : 0,
+    // Offline theory is one 12-hour course in a group; online theory has no classes to attend.
+    theoryMinutes: price.theory && !branch.online ? THEORY_COURSE_MIN : 0,
     drivingClasses: price.autodromHours,
     cityHours: price.cityHours,
     ownCarHours: price.ownCarHours,
@@ -189,10 +191,9 @@ export const savePriceList = formAction(async (fd) => {
   } catch (e) {
     throw new UserError((e as Error).message);
   }
-  if (!branch.online && data.packages.some((p) => p.theory) && data.theoryLessons < 1) throw new UserError("Укажите, сколько занятий в курсе теории — без этого студента нельзя записать в группу");
   if (data.todayDiscountPct > branch.maxDiscountPct) throw new UserError(`Скидка «сегодня» больше предела филиала (${branch.maxDiscountPct}%)`);
   const current = await currentPriceList(prisma, branch.id);
-  if (current && JSON.stringify(current.data) === JSON.stringify(data)) throw new UserError("Цены не изменились — новая версия не нужна");
+  if (current && JSON.stringify(parsePrices(current.data)) === JSON.stringify(data)) throw new UserError("Цены не изменились — новая версия не нужна");
   await prisma.priceList.create({ data: { branchId: branch.id, data: data as object, note: opt(fd, "note"), authorId: viewer.id } });
   refresh();
   return { message: "Новая версия прайса сохранена. Новые заказы считаются по ней." };
