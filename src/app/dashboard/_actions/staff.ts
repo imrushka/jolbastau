@@ -25,6 +25,7 @@ function branchFor(r: StaffRole, fd: FormData): string | null {
 export const createStaff = formAction(async (fd) => {
   await requireRole("ADMIN");
   const r = role(fd);
+  if (r === "ADMIN") throw new UserError("Главный администратор один — добавить ещё одного нельзя");
   const password = req(fd, "password", "Пароль");
   if (password.length < 8) throw new UserError("Пароль — минимум 8 символов");
   await prisma.user.create({
@@ -44,7 +45,10 @@ export const updateStaff = formAction(async (fd) => {
   const viewer = await requireRole("ADMIN");
   const id = req(fd, "id", "id");
   const r = role(fd);
+  const target = await prisma.user.findUniqueOrThrow({ where: { id }, select: { role: true } });
   if (id === viewer.id && r !== "ADMIN") throw new UserError("Нельзя снять с себя роль администратора");
+  if (r === "ADMIN" && target.role !== "ADMIN") throw new UserError("Главный администратор один — назначить ещё одного нельзя");
+  if (target.role === "ADMIN" && r !== "ADMIN") throw new UserError("Роль главного администратора не меняется");
   const password = str(fd, "password");
   if (password && password.length < 8) throw new UserError("Пароль — минимум 8 символов");
   await prisma.user.update({

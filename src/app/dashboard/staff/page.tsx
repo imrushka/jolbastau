@@ -21,9 +21,15 @@ export default async function StaffPage() {
       ))}
     </select>
   );
-  const roleSelect = (value?: string) => (
+  // There is one main administrator; the form can neither add another nor turn someone into one.
+  const roleSelect = (value?: string) => value === "ADMIN" ? (
+    <>
+      <input type="hidden" name="role" value="ADMIN" />
+      <p className="flex items-center px-1 text-sm font-medium text-gray-700">{ROLE_LABEL.ADMIN}</p>
+    </>
+  ) : (
     <select name="role" defaultValue={value ?? "SALES"} className={inputCls}>
-      {ROLES.map((r) => (
+      {ROLES.filter((r) => r !== "ADMIN").map((r) => (
         <option key={r} value={r}>{ROLE_LABEL[r]}</option>
       ))}
     </select>
@@ -31,7 +37,7 @@ export default async function StaffPage() {
 
   return (
     <>
-      <PageHeader title="Сотрудники" subtitle="Администраторы, менеджеры филиалов и менеджеры по продажам. Логины преподавателей — в их карточках." />
+      <PageHeader title="Сотрудники" subtitle="Менеджеры филиалов и менеджеры по продажам. Главный администратор один; логины преподавателей — в их карточках." />
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
         <div className="flex flex-col gap-3">
           {users.map((u) => (
@@ -51,7 +57,7 @@ export default async function StaffPage() {
               <ActionForm action={updateStaff} className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_1fr_1fr_auto] sm:items-start">
                 <input type="hidden" name="id" value={u.id} />
                 {roleSelect(u.role)}
-                {branchSelect(u.branchId)}
+                {u.role === "ADMIN" ? <span /> : branchSelect(u.branchId)}
                 <input name="password" type="password" placeholder="Новый пароль" autoComplete="new-password" className={inputCls} />
                 <SubmitButton variant="secondary">Сохранить</SubmitButton>
               </ActionForm>

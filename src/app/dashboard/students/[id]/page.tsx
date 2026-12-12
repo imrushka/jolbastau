@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import { branchFilter, canManageBranch, requireSection } from "@/lib/lms/access";
+import { branchFilter, canManageBranch, canSee, requireSection } from "@/lib/lms/access";
 import { computeBalance, type KindBalance } from "@/lib/lms/balance";
 import { CERT_LABEL, certState, contentsText, ORDER_STATUS_LABEL, orderState } from "@/lib/lms/pricing";
 import { addDays, fmtDate, fmtDateTime, fmtMoney, fmtRange, todayLocal } from "@/lib/lms/time";
@@ -12,6 +12,8 @@ import { ActionForm, ConfirmButton, SubmitButton } from "../../_ui/form";
 import { DateTimeFields, SelectField } from "../../_ui/pickers";
 import { ATTENDANCE_LABEL, Badge, Card, Field, inputCls, LESSON_TYPE_LABEL, LESSON_TYPE_TONE, LinkButton, PageHeader } from "../../_ui/ui";
 import { StudentFields } from "../fields";
+
+const DRIVING_BOOKING = false;
 
 export default async function StudentPage({ params }: PageProps<"/dashboard/students/[id]">) {
   const { id } = await params;
@@ -30,6 +32,8 @@ export default async function StudentPage({ params }: PageProps<"/dashboard/stud
     },
   });
   if (!student) notFound();
+  // The client's latest deal: its panel holds the WhatsApp chat.
+  const chatLead = await prisma.lead.findFirst({ where: { contact: { studentId: id } }, orderBy: { createdAt: "desc" }, select: { id: true } });
 
   const balance = computeBalance({ ...student, sales: student.sales.filter((s) => !s.cancelledAt) });
   const orders = student.sales.map((s) => ({ s, st: orderState(s) }));
@@ -59,7 +63,13 @@ export default async function StudentPage({ params }: PageProps<"/dashboard/stud
       <PageHeader
         title={student.name}
         subtitle={[student.phone, student.iin && `ИИН ${student.iin}`].filter(Boolean).join(" · ") || undefined}
-        actions={<LinkButton href={`/dashboard/sales/new?student=${student.id}`}>Новая продажа</LinkButton>}
+        actions={
+          <>
+            {chatLead && canSee(viewer, "leads") && <LinkButton href={`/dashboard/leads?lead=${chatLead.id}`} variant="secondary">Чат и сделка</LinkButton>}
+            <LinkButton href={`/dashboard/students/${student.id}/history`} variant="secondary">История клиента</LinkButton>
+            <LinkButton href={`/dashboard/sales/new?student=${student.id}`}>Новая продажа</LinkButton>
+          </>
+        }
       />
 
       {active.length > 0 && (
@@ -180,7 +190,8 @@ export default async function StudentPage({ params }: PageProps<"/dashboard/stud
         </div>
 
         <div className="flex flex-col gap-6">
-          {canEnroll && (
+          {/* Driving is taught by a separate branch and is only counted in hours for now; the booking form returns when it is scheduled here. */}
+          {DRIVING_BOOKING && canEnroll && (
             <Card title="Записать на вождение">
               <ActionForm action={createDrivingLesson}>
                 <input type="hidden" name="studentId" value={student.id} />

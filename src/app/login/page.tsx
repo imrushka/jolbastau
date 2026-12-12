@@ -45,7 +45,7 @@ function LoginForm() {
   };
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gray-50 px-4">
+    <div data-app className="flex min-h-screen items-center justify-center bg-gray-50 px-4 text-gray-900">
       {/* method/action let the browser recognise this as a login form and offer to save the password */}
       <form
         method="post"

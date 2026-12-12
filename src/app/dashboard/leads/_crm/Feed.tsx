@@ -77,7 +77,7 @@ export function Feed({
         const el = e.currentTarget;
         stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
       }}
-      className="min-h-0 flex-1 overflow-y-auto bg-[#f3f1ec] px-4 py-3"
+      className="min-h-0 flex-1 overflow-y-auto bg-[#f3f1ec] px-4 py-3 dark:bg-[#0b1014]"
     >
       {hasMore && (
         <div className="mb-3 flex justify-center">
@@ -146,7 +146,7 @@ const Bubble = memo(function Bubble({ msg, onRetry, preview, onMediaLoad }: { ms
   const src = preview ?? `/api/crm/media/${msg.id}`;
   return (
     <div className={`my-1 flex ${msg.out ? "justify-end" : "justify-start"}`}>
-      <div className={`max-w-[78%] rounded-2xl px-3 py-1.5 text-sm shadow-sm ${msg.out ? (failed ? "rounded-br-md bg-red-50 ring-1 ring-red-200" : "rounded-br-md bg-[#d9fdd3]") : "rounded-bl-md bg-white"}`}>
+      <div className={`max-w-[78%] rounded-2xl px-3 py-1.5 text-sm shadow-sm ${msg.out ? (failed ? "rounded-br-md bg-red-50 ring-1 ring-red-200" : "rounded-br-md bg-[#d9fdd3] dark:bg-[#0c4f41]") : "rounded-bl-md bg-white"}`}>
         {msg.isDeleted ? (
           <p className="italic text-gray-400">Сообщение удалено</p>
         ) : (

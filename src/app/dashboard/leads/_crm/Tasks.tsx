@@ -123,7 +123,7 @@ export function Tasks() {
 
       {open && (
         <div className="fixed inset-0 z-40 flex justify-end" role="dialog" aria-modal="true">
-          <button type="button" aria-label="Закрыть" className="absolute inset-0 cursor-default bg-gray-900/30" onClick={() => setOpen(null)} />
+          <button type="button" aria-label="Закрыть" className="absolute inset-0 cursor-default bg-black/45" onClick={() => setOpen(null)} />
           <div className="relative h-full w-full max-w-[1080px] shadow-2xl">
             <LeadPanel leadId={open} onClose={() => setOpen(null)} onOpenLead={setOpen} onGone={() => { setOpen(null); void load(); }} />
           </div>

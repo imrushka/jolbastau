@@ -211,7 +211,7 @@ function WazzupWindow({ contactId, name, onClose }: { contactId: string; name: s
   }, [onClose]);
   return (
     <div className="fixed inset-0 z-[60] flex items-center justify-center p-4" role="dialog" aria-modal="true">
-      <button type="button" aria-label="Закрыть" className="absolute inset-0 cursor-default bg-gray-900/50" onClick={onClose} />
+      <button type="button" aria-label="Закрыть" className="absolute inset-0 cursor-default bg-black/45" onClick={onClose} />
       <div className="relative flex h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
         <div className="flex items-center justify-between border-b border-gray-200 px-4 py-2.5">
           <div className="min-w-0">
@@ -335,10 +335,10 @@ function Info({ data, meta, patch, act, onOpenLead, onClose, onGone, error }: {
           <select
             value={lead.stageId}
             onChange={(e) => pickStage(e.target.value)}
-            className="w-full cursor-pointer rounded-lg border-0 px-3 py-2 text-sm font-semibold text-gray-900 outline-none ring-1 ring-black/10"
+            className="w-full cursor-pointer rounded-lg border-0 px-3 py-2 text-sm font-semibold text-black outline-none ring-1 ring-black/10"
             style={{ backgroundColor: stage?.color ?? "#eee" }}
           >
-            {meta.stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+            {meta.stages.map((s) => <option key={s.id} value={s.id} className="bg-white text-gray-900">{s.name}</option>)}
           </select>
           {data.canRenew && (
             <div className={`mt-2 rounded-xl p-2.5 ${contact.attention ? "bg-amber-50 ring-1 ring-amber-200" : "bg-gray-50 ring-1 ring-gray-200"}`}>
@@ -432,6 +432,11 @@ function Info({ data, meta, patch, act, onOpenLead, onClose, onGone, error }: {
           {contact.studentId && (
             <Link href={`/dashboard/students/${contact.studentId}`} className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-xs font-medium text-gray-500 hover:text-gray-900">
               Карточка студента <ExternalLink size={11} />
+            </Link>
+          )}
+          {contact.studentId && (
+            <Link href={`/dashboard/students/${contact.studentId}/history`} className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-xs font-medium text-gray-500 hover:text-gray-900">
+              История клиента <ExternalLink size={11} />
             </Link>
           )}
         </div>

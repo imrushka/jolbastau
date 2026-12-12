@@ -5,6 +5,7 @@ import { canSee, getViewer, ROLE_LABEL, type Section } from "@/lib/lms/access";
 import { prisma } from "@/lib/prisma";
 import { Main } from "./_ui/main";
 import { Nav, type NavItem } from "./_ui/nav";
+import { ThemeToggle } from "./_ui/theme";
 
 const inter = Inter({ subsets: ["latin", "cyrillic"], display: "swap" });
 
@@ -31,7 +32,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
   const items: NavItem[] = NAV.filter((n) => canSee(viewer, n.key));
 
   return (
-    <div className={`${inter.className} flex min-h-screen bg-gray-50 text-gray-900`}>
+    <div data-app className={`${inter.className} flex min-h-screen bg-gray-50 text-gray-900`}>
       <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-gray-200 bg-white px-3 py-5 md:flex">
         <p className="px-3 text-lg font-bold tracking-tight">Jol Bastau</p>
         <p className="mb-6 px-3 text-xs text-gray-500">Автошкола · LMS</p>
@@ -50,13 +51,14 @@ export default async function DashboardLayout({ children }: { children: React.Re
               Выйти
             </button>
           </form>
+          <ThemeToggle />
         </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Compact top nav for narrow screens */}
         <div className="border-b border-gray-200 bg-white px-4 py-3 md:hidden">
-          <p className="mb-2 font-bold">Jol Bastau</p>
+          <div className="mb-2 flex items-center justify-between"><p className="font-bold">Jol Bastau</p><ThemeToggle compact /></div>
           <div className="-mx-1 overflow-x-auto">
             <Nav items={items} horizontal />
           </div>

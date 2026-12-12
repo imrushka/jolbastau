@@ -171,7 +171,7 @@ export function Board() {
 
       {open && (
         <div className="fixed inset-0 z-40 flex justify-end" role="dialog" aria-modal="true">
-          <button type="button" aria-label="Закрыть" className="absolute inset-0 cursor-default bg-gray-900/30" onClick={() => setOpen(null)} />
+          <button type="button" aria-label="Закрыть" className="absolute inset-0 cursor-default bg-black/45" onClick={() => setOpen(null)} />
           <div className="relative h-full w-full max-w-[1080px] shadow-2xl">
             <EscClose onClose={() => setOpen(null)} />
             <LeadPanel leadId={open} onClose={() => setOpen(null)} onOpenLead={setOpen} onGone={() => { setOpen(null); void load(); }} />
@@ -263,7 +263,7 @@ const Card = memo(function Card({ lead, selected, showTask, now, onOpen, onDrag 
 export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
-      <button type="button" aria-label="Закрыть" className="absolute inset-0 cursor-default bg-gray-900/40" onClick={onClose} />
+      <button type="button" aria-label="Закрыть" className="absolute inset-0 cursor-default bg-black/45" onClick={onClose} />
       <div className="relative w-full max-w-sm rounded-2xl bg-white p-5 shadow-2xl">
         <h2 className="mb-3 text-base font-semibold">{title}</h2>
         {children}

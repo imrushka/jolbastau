@@ -117,3 +117,8 @@ export function ConfirmButton({ children, confirmLabel = "Точно? Нажми
 export function AutoSubmitSelect(props: React.SelectHTMLAttributes<HTMLSelectElement>) {
   return <select {...props} onChange={(e) => e.currentTarget.form?.requestSubmit()} />;
 }
+
+/** Date field that submits its form as soon as a date is picked (e.g. the schedule's day). */
+export function AutoSubmitDate(props: React.InputHTMLAttributes<HTMLInputElement>) {
+  return <input type="date" {...props} onChange={(e) => { if (e.currentTarget.value) e.currentTarget.form?.requestSubmit(); }} />;
+}
