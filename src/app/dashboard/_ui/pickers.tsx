@@ -1,3 +1,4 @@
+import { DateInput, Select, TimeInput } from "./controls";
 import { Field, inputCls } from "./ui";
 
 type Opt = { id: string; name: string };
@@ -13,12 +14,12 @@ export function SelectField({ label, name, options, value, placeholder, required
 }) {
   return (
     <Field label={label} hint={hint}>
-      <select name={name} defaultValue={value ?? ""} required={required} className={inputCls}>
-        <option value="">{placeholder ?? "— выберите —"}</option>
-        {options.map((o) => (
-          <option key={o.id} value={o.id}>{o.name}</option>
-        ))}
-      </select>
+      <Select
+        name={name}
+        defaultValue={value ?? ""}
+        required={required}
+        options={[{ value: "", label: placeholder ?? "— выберите —" }, ...options.map((o) => ({ value: o.id, label: o.name }))]}
+      />
     </Field>
   );
 }
@@ -30,24 +31,19 @@ export function RoomField({ rooms, value, required = true, label = "Аудито
   required?: boolean;
   label?: string;
 }) {
-  const byBranch = new Map<string, { name: string; rooms: typeof rooms }>();
-  for (const r of rooms) {
-    const g = byBranch.get(r.branch.id) ?? { name: r.branch.name, rooms: [] };
-    g.rooms.push(r);
-    byBranch.set(r.branch.id, g);
-  }
+  // Listed branch by branch, so one field works across branches.
+  const sorted = [...rooms].sort((a, b) => a.branch.name.localeCompare(b.branch.name, "ru"));
   return (
     <Field label={label}>
-      <select name="roomId" defaultValue={value ?? ""} required={required} className={inputCls}>
-        <option value="">{required ? "— выберите —" : "— без аудитории —"}</option>
-        {[...byBranch.entries()].map(([id, g]) => (
-          <optgroup key={id} label={g.name}>
-            {g.rooms.map((r) => (
-              <option key={r.id} value={r.id}>{r.name} · {r.capacity} мест</option>
-            ))}
-          </optgroup>
-        ))}
-      </select>
+      <Select
+        name="roomId"
+        defaultValue={value ?? ""}
+        required={required}
+        options={[
+          { value: "", label: required ? "— выберите —" : "— без аудитории —" },
+          ...sorted.map((r) => ({ value: r.id, label: `${r.name} · ${r.capacity} мест`, group: r.branch.name })),
+        ]}
+      />
     </Field>
   );
 }
@@ -57,12 +53,7 @@ export function StudentPicker({ students, value }: { students: Opt[]; value?: st
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-gray-200 bg-gray-50/60 p-4">
       <Field label="Студент">
-        <select name="studentId" defaultValue={value ?? ""} className={inputCls}>
-          <option value="">— новый студент —</option>
-          {students.map((s) => (
-            <option key={s.id} value={s.id}>{s.name}</option>
-          ))}
-        </select>
+        <Select name="studentId" defaultValue={value ?? ""} options={[{ value: "", label: "— новый студент —" }, ...students.map((s) => ({ value: s.id, label: s.name }))]} />
       </Field>
       {!value && (
         <div className="grid gap-3 sm:grid-cols-2">
@@ -82,10 +73,10 @@ export function DateTimeFields({ date, time, duration, showDuration = true }: { 
   return (
     <div className={`grid gap-4 ${showDuration ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
       <Field label="Дата">
-        <input type="date" name="date" defaultValue={date} required className={inputCls} />
+        <DateInput name="date" defaultValue={date} required />
       </Field>
       <Field label="Начало">
-        <input type="time" name="time" defaultValue={time} required step={1800} className={inputCls} />
+        <TimeInput name="time" defaultValue={time} required />
       </Field>
       {showDuration && (
         <Field label="Длительность, мин">

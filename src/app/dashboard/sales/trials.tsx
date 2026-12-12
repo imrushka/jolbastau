@@ -6,9 +6,10 @@ import { trialAvailability } from "@/lib/lms/booking";
 import { TRIAL_MINUTES } from "@/lib/lms/schedule";
 import { addDays, fmtRange, localParts, minutesToTime, parseLocal, SLOT_MIN, startOfWeek, timeToMinutes, todayLocal, WEEKDAY_SHORT } from "@/lib/lms/time";
 import { createTrial, setLessonStatus } from "../_actions/lessons";
-import { ActionForm, AutoSubmitSelect, SubmitButton } from "../_ui/form";
+import { DateInput, Select, TimeInput } from "../_ui/controls";
+import { ActionForm, SubmitButton } from "../_ui/form";
 import { StudentPicker } from "../_ui/pickers";
-import { Badge, Card, Field, inputCls, PageHeader, Stat, Table, Td } from "../_ui/ui";
+import { Badge, Card, Field, inputCls, PageHeader, Stat, Table, Td, toOptions } from "../_ui/ui";
 
 const HEAT = ["", "bg-emerald-100 text-emerald-900", "bg-emerald-300 text-emerald-950", "bg-emerald-500 text-white"];
 
@@ -127,9 +128,7 @@ export async function Trials({
                 <form method="get" action="/dashboard/sales">
                   <input type="hidden" name="tab" value="trials" />
                   <input type="hidden" name="date" value={anchor} />
-                  <AutoSubmitSelect name="branch" defaultValue={branch.id} className="rounded-lg border border-gray-300 bg-white px-2 py-1 text-sm">
-                    {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-                  </AutoSubmitSelect>
+                  <Select name="branch" defaultValue={branch.id} autoSubmit aria-label="Филиал" className="w-40 rounded-lg border border-gray-300 bg-white px-2 py-1 text-sm outline-none focus:border-gray-900" options={toOptions(branches)} />
                 </form>
               )}
               <Link href={href({ date: addDays(monday, -7) })} className="rounded-lg border border-gray-300 px-2.5 py-1 text-sm hover:bg-gray-50">‹</Link>
@@ -206,10 +205,7 @@ export async function Trials({
                   <Link href={href({})} className="text-xs text-gray-500 underline">Выбрать другое время</Link>
                 </div>
                 <Field label="Преподаватель">
-                  <select name="teacherId" defaultValue="" className={inputCls}>
-                    <option value="">Любой свободный (наименее загруженный)</option>
-                    {pickedAvail.teacherIds.map((t) => <option key={t} value={t}>{teacherName.get(t)}</option>)}
-                  </select>
+                  <Select name="teacherId" defaultValue="" options={[{ value: "", label: "Любой свободный (наименее загруженный)" }, ...pickedAvail.teacherIds.map((t) => ({ value: t, label: teacherName.get(t) ?? "—" }))]} />
                 </Field>
                 {pickedAvail.teacherIds.length === 0 && <p className="text-sm text-amber-700">Это время уже занято — выберите другую клетку.</p>}
               </>
@@ -217,14 +213,11 @@ export async function Trials({
               <>
                 <p className="text-sm text-gray-500">Выберите клетку в таблице слева или укажите время вручную:</p>
                 <div className="grid grid-cols-2 gap-3">
-                  <Field label="Дата"><input type="date" name="date" required defaultValue={addDays(today, 1)} className={inputCls} /></Field>
-                  <Field label="Начало"><input type="time" name="time" required step={1800} defaultValue="12:00" className={inputCls} /></Field>
+                  <Field label="Дата"><DateInput name="date" required defaultValue={addDays(today, 1)} min={today} /></Field>
+                  <Field label="Начало"><TimeInput name="time" required defaultValue="12:00" /></Field>
                 </div>
                 <Field label="Преподаватель">
-                  <select name="teacherId" defaultValue="" className={inputCls}>
-                    <option value="">Любой свободный</option>
-                    {rosterTeacherIds.map((t) => <option key={t} value={t}>{teacherName.get(t)}</option>)}
-                  </select>
+                  <Select name="teacherId" defaultValue="" options={[{ value: "", label: "Любой свободный" }, ...rosterTeacherIds.map((t) => ({ value: t, label: teacherName.get(t) ?? "—" }))]} />
                 </Field>
               </>
             )}

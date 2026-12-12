@@ -5,6 +5,7 @@ import { AlertCircle, CheckCheck, Plus, Search } from "lucide-react";
 import type { BoardDTO, BoardStageDTO, LeadCardDTO } from "@/lib/crm/dto";
 import { api, ding, fmtPhone, fmtShort, money, useLive, useNow } from "./client";
 import { LeadPanel, prefetchLead } from "./LeadPanel";
+import { Select } from "../../_ui/controls";
 import { CrmBar } from "./Tabs";
 
 /** Keeps `?lead=<id>` in the address bar in step with the open card, so Back closes it and links can be shared. */
@@ -206,7 +207,7 @@ function EscClose({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     const fn = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      if (e.key === "Escape" && !(t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) onClose();
+      if (e.key === "Escape" && !(t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) && !document.querySelector("[data-popover-open]")) onClose();
     };
     window.addEventListener("keydown", fn);
     return () => window.removeEventListener("keydown", fn);
@@ -299,9 +300,7 @@ function NewLead({ board, onClose, onCreated }: { board: BoardDTO; onClose: () =
         <input name="contactName" autoFocus placeholder="Имя клиента" className={input} />
         <input name="phone" required inputMode="tel" placeholder="Телефон WhatsApp: +7 707 123 45 67" className={input} />
         <input name="budget" inputMode="numeric" placeholder="Бюджет, ₸ (необязательно)" className={input} />
-        <select name="stageId" defaultValue={stages[0]?.id} className={input}>
-          {stages.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-        </select>
+        <Select name="stageId" defaultValue={stages[0]?.id} className={input} aria-label="Этап" search={false} options={stages.map((s) => ({ value: s.id, label: s.name }))} />
         {error && <p className="text-sm text-red-600">{error}</p>}
         <button type="submit" disabled={busy} className="rounded-lg bg-gray-900 px-3 py-2 text-sm font-medium text-white disabled:opacity-50">{busy ? "Создаём…" : "Создать"}</button>
       </form>

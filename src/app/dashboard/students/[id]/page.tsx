@@ -8,6 +8,7 @@ import { addDays, fmtDate, fmtDateTime, fmtMoney, fmtRange, todayLocal } from "@
 import { addStudentToGroup, removeStudentFromGroup } from "../../_actions/groups";
 import { createDrivingLesson } from "../../_actions/lessons";
 import { createRefund, deleteStudent, updateStudent } from "../../_actions/students";
+import { Select } from "../../_ui/controls";
 import { ActionForm, ConfirmButton, SubmitButton } from "../../_ui/form";
 import { DateTimeFields, SelectField } from "../../_ui/pickers";
 import { ATTENDANCE_LABEL, Badge, Card, Field, inputCls, LESSON_TYPE_LABEL, LESSON_TYPE_TONE, LinkButton, PageHeader } from "../../_ui/ui";
@@ -122,16 +123,21 @@ export default async function StudentPage({ params }: PageProps<"/dashboard/stud
                 <input type="hidden" name="studentId" value={student.id} />
                 <label className="flex min-w-60 flex-1 flex-col gap-1 text-sm">
                   <span className="font-medium text-gray-700">{current ? "Перевести в группу" : "Записать в группу"}</span>
-                  <select name="groupId" required className={inputCls} defaultValue="">
-                    <option value="">— выберите группу —</option>
-                    {groups
-                      .filter((g) => g.id !== current?.groupId)
-                      .map((g) => (
-                        <option key={g.id} value={g.id} disabled={g._count.memberships >= g.room.capacity}>
-                          {g.name} · {g.branch.name} · {g._count.memberships}/{g.room.capacity}
-                        </option>
-                      ))}
-                  </select>
+                  <Select
+                    name="groupId"
+                    required
+                    defaultValue=""
+                    options={[
+                      { value: "", label: "— выберите группу —" },
+                      ...groups
+                        .filter((g) => g.id !== current?.groupId)
+                        .map((g) => ({
+                          value: g.id,
+                          label: `${g.name} · ${g.branch.name} · ${g._count.memberships}/${g.room.capacity}`,
+                          disabled: g._count.memberships >= g.room.capacity,
+                        })),
+                    ]}
+                  />
                 </label>
                 <SubmitButton>{current ? "Перевести" : "Записать"}</SubmitButton>
               </ActionForm>

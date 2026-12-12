@@ -3,9 +3,10 @@ import { prisma } from "@/lib/prisma";
 import { branchFilter, requireSection } from "@/lib/lms/access";
 import { fmtDateTime } from "@/lib/lms/time";
 import { createTask, setTaskStatus } from "../_actions/tasks";
-import { ActionForm, AutoSubmitSelect, SubmitButton } from "../_ui/form";
+import { Select } from "../_ui/controls";
+import { ActionForm, SubmitButton } from "../_ui/form";
 import { SelectField } from "../_ui/pickers";
-import { Badge, Card, Field, inputCls, PageHeader } from "../_ui/ui";
+import { Badge, Card, Field, inputCls, PageHeader, toOptions } from "../_ui/ui";
 
 const COLUMNS = [
   { key: "NEW", title: "Новые", tone: "bg-sky-500" },
@@ -46,10 +47,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/dashboard/
         actions={
           viewer.role === "ADMIN" && (
             <form method="get">
-              <AutoSubmitSelect name="branch" defaultValue={branchParam} className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm">
-                <option value="">Все филиалы</option>
-                {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-              </AutoSubmitSelect>
+              <Select name="branch" defaultValue={branchParam} autoSubmit aria-label="Филиал" className="w-52 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm outline-none focus:border-gray-900" options={[{ value: "", label: "Все филиалы" }, ...toOptions(branches)]} />
             </form>
           )
         }

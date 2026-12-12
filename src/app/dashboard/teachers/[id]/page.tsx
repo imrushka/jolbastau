@@ -6,9 +6,10 @@ import { hours, monthRange, workload } from "@/lib/lms/payroll";
 import { fmtDateTime, fmtMoney, fmtRange, timeToMinutes, WEEKDAY_SHORT } from "@/lib/lms/time";
 import { addAvailability, deleteAvailability } from "../../_actions/roster";
 import { deleteTeacher, updateTeacher } from "../../_actions/teachers";
+import { TimeInput } from "../../_ui/controls";
 import { ActionForm, ConfirmButton, SubmitButton } from "../../_ui/form";
 import { SelectField } from "../../_ui/pickers";
-import { Badge, Card, Field, inputCls, LESSON_TYPE_LABEL, LESSON_TYPE_TONE, PageHeader, Stat } from "../../_ui/ui";
+import { Badge, Card, Field, LESSON_TYPE_LABEL, LESSON_TYPE_TONE, PageHeader, Stat } from "../../_ui/ui";
 import { WeekdayPicker } from "../../branches/fields";
 import { TeacherFields } from "../fields";
 
@@ -152,8 +153,8 @@ export default async function TeacherPage({ params, searchParams }: PageProps<"/
                 <SelectField label="Филиал" name="branchId" options={branches} value={branches.length === 1 ? branches[0].id : undefined} />
                 <WeekdayPicker name="weekdays" label="Дни" selected={[]} />
                 <div className="grid grid-cols-2 gap-3">
-                  <Field label="С"><input type="time" name="startTime" required step={1800} defaultValue="10:00" className={inputCls} /></Field>
-                  <Field label="До"><input type="time" name="endTime" required step={1800} defaultValue="18:00" className={inputCls} /></Field>
+                  <Field label="С"><TimeInput name="startTime" required defaultValue="10:00" /></Field>
+                  <Field label="До"><TimeInput name="endTime" required defaultValue="18:00" /></Field>
                 </div>
                 <div><SubmitButton variant="secondary">Добавить окно</SubmitButton></div>
               </ActionForm>

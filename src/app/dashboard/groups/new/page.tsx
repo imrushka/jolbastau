@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { branchFilter, requireSection } from "@/lib/lms/access";
 import { addDays, todayLocal } from "@/lib/lms/time";
 import { createGroup } from "../../_actions/groups";
+import { DateInput, TimeInput } from "../../_ui/controls";
 import { ActionForm, SubmitButton } from "../../_ui/form";
 import { RoomField, SelectField } from "../../_ui/pickers";
 import { Card, Field, inputCls, PageHeader } from "../../_ui/ui";
@@ -41,13 +42,13 @@ export default async function NewGroupPage() {
             <p className="mb-3 text-sm font-semibold text-gray-800">Расписание</p>
             <div className="grid gap-4 sm:grid-cols-4">
               <Field label="Первое занятие">
-                <input type="date" name="firstDate" required defaultValue={addDays(todayLocal(), 1)} className={inputCls} />
+                <DateInput name="firstDate" required defaultValue={addDays(todayLocal(), 1)} min={todayLocal()} />
               </Field>
               <Field label="Начало">
-                <input type="time" name="startTime" required defaultValue="19:00" step={1800} className={inputCls} />
+                <TimeInput name="startTime" required defaultValue="19:00" />
               </Field>
               <Field label="Конец">
-                <input type="time" name="endTime" required defaultValue="20:30" step={1800} className={inputCls} />
+                <TimeInput name="endTime" required defaultValue="20:30" />
               </Field>
               <Field label="Всего занятий">
                 <input type="number" name="lessonCount" min={1} max={200} required defaultValue={20} className={inputCls} />

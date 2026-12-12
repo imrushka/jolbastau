@@ -5,6 +5,7 @@ import { getSettings, siteUrl } from "@/lib/crm/settings";
 import { getWebhooks, listChannels, type WazzupChannel } from "@/lib/crm/wazzup";
 import { formatPhone } from "@/lib/crm/phone";
 import { addReason, addStage, connectWazzup, deleteReason, deleteStage, disconnectWazzup, moveStage, simulateInbound, updateReason, updateStage } from "../../_actions/crm";
+import { Select } from "../../_ui/controls";
 import { ActionForm, ConfirmButton, SubmitButton } from "../../_ui/form";
 import { Badge, Card, Field, inputCls } from "../../_ui/ui";
 import { CrmBar } from "../_crm/Tabs";
@@ -86,10 +87,14 @@ export default async function LeadsSettingsPage() {
               </Field>
               {channels.length > 1 && (
                 <Field label="Номер WhatsApp">
-                  <select name="channelId" defaultValue={settings.channelId ?? ""} className={inputCls}>
-                    <option value="">— выберите —</option>
-                    {channels.map((c) => <option key={c.channelId} value={c.channelId}>+{c.plainId} · {c.transport === "wapi" ? "WhatsApp Business API" : "WhatsApp"} · {STATE[c.state] ?? c.state}</option>)}
-                  </select>
+                  <Select
+                    name="channelId"
+                    defaultValue={settings.channelId ?? ""}
+                    options={[
+                      { value: "", label: "— выберите —" },
+                      ...channels.map((c) => ({ value: c.channelId, label: `+${c.plainId} · ${c.transport === "wapi" ? "WhatsApp Business API" : "WhatsApp"} · ${STATE[c.state] ?? c.state}` })),
+                    ]}
+                  />
                 </Field>
               )}
               <div><SubmitButton>{connected ? "Подключить заново" : "Подключить"}</SubmitButton></div>

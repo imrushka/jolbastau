@@ -6,6 +6,7 @@ import { getBalances } from "@/lib/lms/queries";
 import { teacherWarning } from "@/lib/lms/schedule";
 import { fmtDate, fmtRange, fmtTime, WEEKDAY_SHORT } from "@/lib/lms/time";
 import { addStudentToGroup, deleteGroup, removeStudentFromGroup, updateGroup } from "../../_actions/groups";
+import { Select } from "../../_ui/controls";
 import { ActionForm, ConfirmButton, SubmitButton } from "../../_ui/form";
 import { RoomField, SelectField } from "../../_ui/pickers";
 import { Badge, Card, Field, inputCls, LinkButton, PageHeader } from "../../_ui/ui";
@@ -104,14 +105,15 @@ export default async function GroupPage({ params }: PageProps<"/dashboard/groups
                   <input type="hidden" name="groupId" value={group.id} />
                   <label className="flex min-w-60 flex-1 flex-col gap-1 text-sm">
                     <span className="font-medium text-gray-700">Добавить студента</span>
-                    <select name="studentId" required className={inputCls} defaultValue="">
-                      <option value="">— выберите —</option>
-                      {candidates.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}{s.memberships[0] ? ` (сейчас в «${s.memberships[0].group.name}»)` : ""}
-                        </option>
-                      ))}
-                    </select>
+                    <Select
+                      name="studentId"
+                      required
+                      defaultValue=""
+                      options={[
+                        { value: "", label: "— выберите —" },
+                        ...candidates.map((s) => ({ value: s.id, label: `${s.name}${s.memberships[0] ? ` (сейчас в «${s.memberships[0].group.name}»)` : ""}` })),
+                      ]}
+                    />
                   </label>
                   <SubmitButton>Добавить</SubmitButton>
                 </ActionForm>

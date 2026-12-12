@@ -3,6 +3,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { AlertCircle, Check, CheckCheck, History, Clock, FileText, ListTodo, Paperclip, Send, StickyNote } from "lucide-react";
 import type { LeadEventDTO, MessageDTO } from "@/lib/crm/dto";
+import { DateTimeInput } from "../../_ui/controls";
 import { dayKey, fmtDay, fmtTime } from "./client";
 
 type Item =
@@ -311,7 +312,7 @@ export function Composer({
       {chatOff && <p className="mb-2 rounded-lg bg-red-50 px-3 py-1.5 text-xs text-red-700">{disabledReason}</p>}
       {mode === "task" && (
         <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs">
-          <input type="datetime-local" value={due} onChange={(e) => setDue(e.target.value)} className="rounded-md border border-gray-300 bg-white px-2 py-1 text-xs" />
+          <DateTimeInput value={due} onChange={setDue} className="rounded-md border border-gray-300 bg-white px-2 py-1 text-xs outline-none focus:border-gray-900" />
           <button type="button" onClick={() => preset(new Date(Date.now() + 3600_000))} className="rounded-md bg-white px-2 py-1 font-medium text-gray-600 ring-1 ring-gray-200 hover:text-gray-900">Через час</button>
           <button type="button" onClick={() => preset(at(1, 10))} className="rounded-md bg-white px-2 py-1 font-medium text-gray-600 ring-1 ring-gray-200 hover:text-gray-900">Завтра 10:00</button>
           <button type="button" onClick={() => preset(at(3, 10))} className="rounded-md bg-white px-2 py-1 font-medium text-gray-600 ring-1 ring-gray-200 hover:text-gray-900">Через 3 дня</button>

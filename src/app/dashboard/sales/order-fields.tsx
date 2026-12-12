@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { MIN_PAYMENT, PAY_METHODS, priceOrder, type PriceData } from "@/lib/lms/pricing";
-import { Field, inputCls } from "../_ui/ui";
+import { Select } from "../_ui/controls";
+import { Field, inputCls, toOptions } from "../_ui/ui";
 
 export interface BranchPrices { id: string; name: string; online: boolean; maxDiscountPct: number; prices: PriceData; since: string }
 
@@ -42,10 +43,7 @@ export function OrderFields({ branches, branchId, lockBranch = false, initial, w
     <>
       {lockBranch ? <input type="hidden" name="branchId" value={bid} /> : (
         <Field label="Филиал" hint={branch ? `Прайс от ${branch.since} · ${branch.online ? "онлайн-теория" : "очная теория"}` : "От филиала зависят цены и формат теории"}>
-          <select name="branchId" value={bid} onChange={(e) => { setBid(e.target.value); set({ packageId: null }); }} required className={inputCls}>
-            <option value="">— выберите —</option>
-            {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-          </select>
+          <Select name="branchId" value={bid} onChange={(v) => { setBid(v); set({ packageId: null }); }} required options={[{ value: "", label: "— выберите —" }, ...toOptions(branches)]} />
         </Field>
       )}
 
@@ -94,14 +92,10 @@ export function OrderFields({ branches, branchId, lockBranch = false, initial, w
           {drives && (
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Коробка">
-                <select name="transmission" value={o.transmission} onChange={(e) => set({ transmission: e.target.value })} className={inputCls}>
-                  <option value="">— не решили —</option><option value="AUTO">Автомат</option><option value="MANUAL">Механика</option>
-                </select>
+                <Select name="transmission" value={o.transmission} onChange={(v) => set({ transmission: v })} options={[{ value: "", label: "— не решили —" }, { value: "AUTO", label: "Автомат" }, { value: "MANUAL", label: "Механика" }]} />
               </Field>
               <Field label="Инструктор">
-                <select name="instructorPref" value={o.instructorPref} onChange={(e) => set({ instructorPref: e.target.value })} className={inputCls}>
-                  <option value="ANY">Любой</option><option value="FEMALE">Женщина</option><option value="MALE">Мужчина</option>
-                </select>
+                <Select name="instructorPref" value={o.instructorPref} onChange={(v) => set({ instructorPref: v })} options={[{ value: "ANY", label: "Любой" }, { value: "FEMALE", label: "Женщина" }, { value: "MALE", label: "Мужчина" }]} />
               </Field>
             </div>
           )}
@@ -142,7 +136,7 @@ export function OrderFields({ branches, branchId, lockBranch = false, initial, w
                 </div>
               </Field>
               <Field label="Способ оплаты">
-                <select name="payMethod" defaultValue="KASPI" className={inputCls}>{PAY_METHODS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+                <Select name="payMethod" defaultValue="KASPI" options={PAY_METHODS.map(([value, label]) => ({ value, label }))} />
               </Field>
             </div>
           )}

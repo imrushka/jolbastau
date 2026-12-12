@@ -1,8 +1,9 @@
 import { prisma } from "@/lib/prisma";
 import { requireSection, ROLE_LABEL } from "@/lib/lms/access";
 import { createStaff, deleteStaff, updateStaff } from "../_actions/staff";
+import { Select } from "../_ui/controls";
 import { ActionForm, ConfirmButton, SubmitButton } from "../_ui/form";
-import { Card, Field, inputCls, PageHeader } from "../_ui/ui";
+import { Card, Field, inputCls, PageHeader, toOptions } from "../_ui/ui";
 
 const ROLES = ["ADMIN", "BRANCH_MANAGER", "SALES"] as const;
 
@@ -14,12 +15,7 @@ export default async function StaffPage() {
   ]);
 
   const branchSelect = (value?: string | null) => (
-    <select name="branchId" defaultValue={value ?? ""} className={inputCls}>
-      <option value="">— филиал (для менеджера филиала) —</option>
-      {branches.map((b) => (
-        <option key={b.id} value={b.id}>{b.name}</option>
-      ))}
-    </select>
+    <Select name="branchId" defaultValue={value ?? ""} options={[{ value: "", label: "— филиал (для менеджера филиала) —" }, ...toOptions(branches)]} />
   );
   // There is one main administrator; the form can neither add another nor turn someone into one.
   const roleSelect = (value?: string) => value === "ADMIN" ? (
@@ -28,11 +24,7 @@ export default async function StaffPage() {
       <p className="flex items-center px-1 text-sm font-medium text-gray-700">{ROLE_LABEL.ADMIN}</p>
     </>
   ) : (
-    <select name="role" defaultValue={value ?? "SALES"} className={inputCls}>
-      {ROLES.filter((r) => r !== "ADMIN").map((r) => (
-        <option key={r} value={r}>{ROLE_LABEL[r]}</option>
-      ))}
-    </select>
+    <Select name="role" defaultValue={value ?? "SALES"} options={ROLES.filter((r) => r !== "ADMIN").map((r) => ({ value: r, label: ROLE_LABEL[r] }))} />
   );
 
   return (

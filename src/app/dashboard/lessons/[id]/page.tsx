@@ -4,9 +4,10 @@ import { prisma } from "@/lib/prisma";
 import { canManageBranch, requireSection } from "@/lib/lms/access";
 import { fmtDateTime, fmtMoney, fmtRange, fmtTime, localParts } from "@/lib/lms/time";
 import { addStudentToLesson, deleteLesson, setLessonStatus, submitCard, updateLesson } from "../../_actions/lessons";
+import { Select } from "../../_ui/controls";
 import { ActionForm, ConfirmButton, SubmitButton } from "../../_ui/form";
 import { DateTimeFields, RoomField, SelectField } from "../../_ui/pickers";
-import { Badge, Card, Field, inputCls, LESSON_TYPE_LABEL, LESSON_TYPE_TONE, PageHeader } from "../../_ui/ui";
+import { Badge, Card, Field, inputCls, LESSON_TYPE_LABEL, LESSON_TYPE_TONE, PageHeader, toOptions } from "../../_ui/ui";
 
 export default async function LessonPage({ params }: PageProps<"/dashboard/lessons/[id]">) {
   const { id } = await params;
@@ -132,10 +133,7 @@ export default async function LessonPage({ params }: PageProps<"/dashboard/lesso
                 <input type="hidden" name="lessonId" value={lesson.id} />
                 <label className="flex min-w-60 flex-1 flex-col gap-1 text-sm">
                   <span className="font-medium text-gray-700">Студент</span>
-                  <select name="studentId" required defaultValue="" className={inputCls}>
-                    <option value="">— выберите —</option>
-                    {students.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-                  </select>
+                  <Select name="studentId" required defaultValue="" options={[{ value: "", label: "— выберите —" }, ...toOptions(students)]} />
                 </label>
                 <SubmitButton variant="secondary">Добавить</SubmitButton>
               </ActionForm>

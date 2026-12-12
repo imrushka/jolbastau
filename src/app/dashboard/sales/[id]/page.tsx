@@ -6,6 +6,7 @@ import { CERT_LABEL, certState, contentsText, ORDER_STATUS_LABEL, orderState, pa
 import { sellableBranches } from "@/lib/lms/order-view";
 import { fmtDate, fmtDateTime, fmtMoney } from "@/lib/lms/time";
 import { addPayment, cancelSale, markOrder, undoPayment, updateOrder } from "../../_actions/orders";
+import { Select } from "../../_ui/controls";
 import { ActionForm, ConfirmButton, SubmitButton } from "../../_ui/form";
 import { Badge, Card, Field, inputCls, PageHeader } from "../../_ui/ui";
 import { OrderFields } from "../order-fields";
@@ -95,7 +96,7 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
                   <input name="payAmount" type="number" min={1} max={state.due} required defaultValue={state.due} className={inputCls} />
                 </label>
                 <label className="flex min-w-44 flex-1 flex-col gap-1 text-sm"><span className="font-medium text-gray-700">Способ</span>
-                  <select name="payMethod" defaultValue="KASPI" className={inputCls}>{PAY_METHODS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+                  <Select name="payMethod" defaultValue="KASPI" options={PAY_METHODS.map(([value, label]) => ({ value, label }))} />
                 </label>
                 <label className="flex min-w-40 flex-1 flex-col gap-1 text-sm"><span className="font-medium text-gray-700">Комментарий</span>
                   <input name="payNote" className={inputCls} />

@@ -18,3 +18,64 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* ---- The staff app's own controls (see dashboard/_ui/controls.tsx) ---- */
+
+@keyframes jb-pop {
+  from { opacity: 0; transform: translateY(-4px) scale(0.98); }
+}
+.jb-pop { animation: jb-pop 0.12s ease-out; }
+
+/* Tick boxes and radio buttons drawn by the app instead of the system. */
+[data-app] input[type="checkbox"]:not(.sr-only),
+[data-app] input[type="radio"]:not(.sr-only) {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 1.125rem;
+  height: 1.125rem;
+  margin: 0;
+  vertical-align: middle;
+  border: 1.5px solid var(--color-gray-300);
+  border-radius: 0.375rem;
+  background: var(--color-white);
+  cursor: pointer;
+  transition: background-color 0.12s, border-color 0.12s, box-shadow 0.12s;
+}
+[data-app] input[type="radio"]:not(.sr-only) { border-radius: 9999px; }
+[data-app] input[type="checkbox"]:not(.sr-only):hover,
+[data-app] input[type="radio"]:not(.sr-only):hover { border-color: var(--color-gray-500); }
+[data-app] input[type="checkbox"]:not(.sr-only):focus-visible,
+[data-app] input[type="radio"]:not(.sr-only):focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--color-gray-900) 18%, transparent);
+}
+[data-app] input[type="checkbox"]:not(.sr-only):checked,
+[data-app] input[type="radio"]:not(.sr-only):checked {
+  border-color: var(--color-gray-900);
+  background: var(--color-gray-900);
+}
+[data-app] input[type="checkbox"]:not(.sr-only):checked::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--color-white);
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 8.5l3 3 6-6.5'/%3E%3C/svg%3E") center / 0.8rem no-repeat;
+}
+[data-app] input[type="radio"]:not(.sr-only):checked::after {
+  content: "";
+  position: absolute;
+  inset: 0.25rem;
+  border-radius: 9999px;
+  background: var(--color-white);
+}
+[data-app] input[type="checkbox"]:not(.sr-only):disabled,
+[data-app] input[type="radio"]:not(.sr-only):disabled { opacity: 0.5; cursor: not-allowed; }
+
+/* Number fields without the system's little arrows. */
+[data-app] input[type="number"] { appearance: textfield; }
+[data-app] input[type="number"]::-webkit-inner-spin-button,
+[data-app] input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
+
+/* Thin scrollbars in the app's own colours. */
+[data-app] * { scrollbar-width: thin; scrollbar-color: var(--color-gray-300) transparent; }

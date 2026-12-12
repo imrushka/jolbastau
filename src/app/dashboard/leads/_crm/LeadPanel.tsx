@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Check, ExternalLink, Phone, Trash2, X } from "lucide-react";
 import type { LeadFullDTO, LeadTaskDTO, MessageDTO } from "@/lib/crm/dto";
 import { api, fmtDateTime, fmtPhone, money, newId, useLive, useMeta, useNow, type Meta } from "./client";
+import { Select } from "../../_ui/controls";
 import { Composer, Feed } from "./Feed";
 
 // Opening a lead a second time (or after hovering its card) is instant; fresh data replaces it a moment later.
@@ -205,7 +206,7 @@ function WazzupWindow({ contactId, name, onClose }: { contactId: string; name: s
     return () => { alive = false; };
   }, [contactId]);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } };
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape" && !document.querySelector("[data-popover-open]")) { e.stopPropagation(); onClose(); } };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onClose]);
@@ -332,14 +333,15 @@ function Info({ data, meta, patch, act, onOpenLead, onClose, onGone, error }: {
           )}
         </div>
         <div className="mt-2.5">
-          <select
+          <Select
             value={lead.stageId}
-            onChange={(e) => pickStage(e.target.value)}
-            className="w-full cursor-pointer rounded-lg border-0 px-3 py-2 text-sm font-semibold text-black outline-none ring-1 ring-black/10"
+            onChange={pickStage}
+            aria-label="Этап сделки"
+            search={false}
+            className="w-full rounded-lg border-0 px-3 py-2 text-sm font-semibold text-black outline-none ring-1 ring-black/10"
             style={{ backgroundColor: stage?.color ?? "#eee" }}
-          >
-            {meta.stages.map((s) => <option key={s.id} value={s.id} className="bg-white text-gray-900">{s.name}</option>)}
-          </select>
+            options={meta.stages.map((s) => ({ value: s.id, label: s.name }))}
+          />
           {data.canRenew && (
             <div className={`mt-2 rounded-xl p-2.5 ${contact.attention ? "bg-amber-50 ring-1 ring-amber-200" : "bg-gray-50 ring-1 ring-gray-200"}`}>
               <p className="text-xs text-gray-700">{contact.attention ? "Клиент написал после закрытия сделки." : "Сделка закрыта."} Если это новая продажа — начните новую сделку, эта останется в истории.</p>
@@ -387,10 +389,13 @@ function Info({ data, meta, patch, act, onOpenLead, onClose, onGone, error }: {
           <Editable numeric value={lead.budget ? String(lead.budget) : ""} shown={money(lead.budget)} placeholder="0 ₸" onSave={(v) => void patch({ budget: Number(v) || 0 })} className="font-medium" />
         </Row>
         <Row label="Ответственный">
-          <select value={lead.responsibleId ?? ""} onChange={(e) => void patch({ responsibleId: e.target.value || null })} className="w-full cursor-pointer rounded-md bg-transparent px-1 py-0.5 outline-none hover:bg-gray-100">
-            <option value="">Не назначен</option>
-            {meta.users.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-          </select>
+          <Select
+            value={lead.responsibleId ?? ""}
+            onChange={(v) => void patch({ responsibleId: v || null })}
+            aria-label="Ответственный"
+            className="w-full rounded-md bg-transparent px-1 py-0.5 outline-none hover:bg-gray-100"
+            options={[{ value: "", label: "Не назначен" }, ...meta.users.map((u) => ({ value: u.id, label: u.name }))]}
+          />
         </Row>
         <Row label="Теги">
           <div className="flex flex-wrap items-center gap-1 px-1">

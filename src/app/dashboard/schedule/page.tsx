@@ -3,13 +3,13 @@ import { prisma } from "@/lib/prisma";
 import { requireSection } from "@/lib/lms/access";
 import { layoutLanes } from "@/lib/lms/grid";
 import { addDays, localParts, minutesToTime, parseLocal, SLOT_MIN, startOfWeek, timeToMinutes, todayLocal, WEEKDAY_SHORT } from "@/lib/lms/time";
-import { AutoSubmitDate, AutoSubmitSelect } from "../_ui/form";
-import { LinkButton, PageHeader } from "../_ui/ui";
+import { DateInput, Select } from "../_ui/controls";
+import { LinkButton, PageHeader, toOptions } from "../_ui/ui";
 
 const SLOT_W = 56; // one 30-minute column
 const LANE_H = 58; // one lesson high
 const LABEL_W = 168;
-const selectCls = "w-52 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm outline-none focus:border-gray-900";
+const selectCls = "w-44 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm outline-none focus:border-gray-900";
 const PX_PER_MIN = SLOT_W / SLOT_MIN;
 const navCls = "rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm hover:bg-gray-50";
 
@@ -135,22 +135,16 @@ export default async function SchedulePage({ searchParams }: PageProps<"/dashboa
           {branch && viewer.role !== "BRANCH_MANAGER" && <input type="hidden" name="branch" value={branch.id} />}
           {!branch && !isTeacher && <input type="hidden" name="branch" value="all" />}
           {teacherFilter && !isTeacher && <input type="hidden" name="teacher" value={teacherFilter} />}
-          <AutoSubmitDate name="date" defaultValue={day} aria-label="Выбрать дату" className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-gray-900" />
+          <DateInput name="date" defaultValue={day} autoSubmit required aria-label="Выбрать дату" className="w-44 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-gray-900" />
         </form>
 
         {!isTeacher && (
           <form method="get" action="/dashboard/schedule" className="ml-auto flex flex-wrap items-center gap-2">
             <input type="hidden" name="date" value={day} />
             {viewer.role !== "BRANCH_MANAGER" && (
-              <AutoSubmitSelect name="branch" defaultValue={branch?.id ?? "all"} className={selectCls}>
-                <option value="all">Все филиалы</option>
-                {branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
-              </AutoSubmitSelect>
+              <Select name="branch" defaultValue={branch?.id ?? "all"} autoSubmit className={selectCls} aria-label="Филиал" options={[{ value: "all", label: "Все филиалы" }, ...toOptions(branches)]} />
             )}
-            <AutoSubmitSelect name="teacher" defaultValue={teacherFilter} className={selectCls}>
-              <option value="">Все преподаватели</option>
-              {teachers.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-            </AutoSubmitSelect>
+            <Select name="teacher" defaultValue={teacherFilter} autoSubmit className={selectCls} aria-label="Преподаватель" options={[{ value: "", label: "Все преподаватели" }, ...toOptions(teachers)]} />
           </form>
         )}
       </div>

@@ -1,4 +1,5 @@
 import { WEEKDAY_SHORT } from "@/lib/lms/time";
+import { TimeInput } from "../_ui/controls";
 import { Field, inputCls } from "../_ui/ui";
 
 export function BranchFields({ b, admin = false }: { b?: { name: string; address: string; opensAt: string; closesAt: string; workDays: number[]; online: boolean; maxDiscountPct: number; certDays: number }; admin?: boolean }) {
@@ -13,10 +14,10 @@ export function BranchFields({ b, admin = false }: { b?: { name: string; address
           <input name="address" defaultValue={b?.address} required className={inputCls} placeholder="пр. Абая, 10" />
         </Field>
         <Field label="Открывается">
-          <input type="time" name="opensAt" defaultValue={b?.opensAt ?? "09:00"} required className={inputCls} />
+          <TimeInput name="opensAt" defaultValue={b?.opensAt ?? "09:00"} required from="00:00" />
         </Field>
         <Field label="Закрывается">
-          <input type="time" name="closesAt" defaultValue={b?.closesAt ?? "21:00"} required className={inputCls} />
+          <TimeInput name="closesAt" defaultValue={b?.closesAt ?? "21:00"} required from="00:00" />
         </Field>
       </div>
       <WeekdayPicker name="workDays" label="Рабочие дни" selected={days} />

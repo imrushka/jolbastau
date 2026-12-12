@@ -3,6 +3,18 @@ import Link from "next/link";
 export const inputCls =
   "w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm outline-none transition-colors focus:border-gray-900 focus:ring-2 focus:ring-gray-900/10";
 
+/** One choice of a dropdown (see controls.tsx). */
+export interface Option {
+  value: string;
+  label: string;
+  /** Options with the same group are shown under one heading. */
+  group?: string;
+  disabled?: boolean;
+}
+
+/** `{ id, name }` rows → dropdown options. */
+export const toOptions = (rows: { id: string; name: string }[]): Option[] => rows.map((r) => ({ value: r.id, label: r.name }));
+
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: React.ReactNode; actions?: React.ReactNode }) {
   return (
     <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
