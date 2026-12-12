@@ -1,7 +1,7 @@
 // Orders: what a client buys, the payments for it, and how they move the client's deal in the funnel.
 import type { Prisma } from "@/generated/prisma/client";
 import type { PaymentMethod } from "@/generated/prisma/enums";
-import { findOpenLead, lockContact, logEvent, moveLead, startNewDeal } from "@/lib/crm/leads";
+import { lockContact, logEvent, moveLead, startNewDeal } from "@/lib/crm/leads";
 import { normalizePhone } from "@/lib/crm/phone";
 import { UserError } from "./errors";
 import { MIN_PAYMENT, orderState, parsePrices, type PriceData } from "./pricing";
@@ -29,19 +29,35 @@ export async function currentPriceList(db: Db, branchId: string): Promise<{ id: 
 
 /**
  * Finds the deal an order belongs to, so that every sale shows in the funnel:
- * the given deal, else the student's open deal, else a new one (a walk-in client gets a contact by phone).
+ * the given deal, else the person's own open deal, else the open deal of their chat, else a new one
+ * (a walk-in client gets a contact by phone).
+ * A deal is about one person: the chat's owner, or somebody they brought (`Lead.studentId`) — a friend's
+ * order goes to the friend's deal, never to the owner's.
  * A student without a phone and without a chat has no deal — the order then lives only in the LMS.
  */
 export async function resolveLead(tx: Tx, o: { studentId: string; leadId?: string | null; authorId: string; saleId?: string }): Promise<string | null> {
   const student = await tx.student.findUniqueOrThrow({ where: { id: o.studentId }, select: { id: true, name: true, phone: true } });
+  const open = { kind: { in: ["INBOX", "OPEN"] as ("INBOX" | "OPEN")[] } };
+  const free = async (leadId: string) => {
+    const other = await tx.sale.findFirst({ where: { leadId, cancelledAt: null, id: o.saleId ? { not: o.saleId } : undefined }, select: { id: true } });
+    if (other) throw new UserError("По открытой сделке этого клиента уже есть заказ — откройте его и измените состав или примите оплату");
+    return leadId;
+  };
   let contact: { id: string; name: string; studentId: string | null } | null = null;
 
   if (o.leadId) {
-    const lead = await tx.lead.findUnique({ where: { id: o.leadId }, include: { contact: true } });
+    const lead = await tx.lead.findUnique({ where: { id: o.leadId }, include: { contact: true, stage: true } });
     if (lead) {
-      if (lead.contact.studentId && lead.contact.studentId !== student.id) throw new UserError("Эта сделка привязана к другому студенту");
+      const person = lead.studentId ?? lead.contact.studentId;
+      if (person && person !== student.id) throw new UserError("Эта сделка привязана к другому студенту");
+      // Somebody the chat's owner brought: the deal is theirs, the chat is not.
+      if (lead.studentId === student.id && lead.contact.studentId !== student.id && (lead.stage.kind === "INBOX" || lead.stage.kind === "OPEN")) return free(lead.id);
       contact = lead.contact;
     }
+  }
+  if (!contact) {
+    const own = await tx.lead.findFirst({ where: { studentId: student.id, stage: open, contact: { NOT: { studentId: student.id } } }, orderBy: { createdAt: "desc" }, select: { id: true } });
+    if (own) return free(own.id);
   }
   contact ??= await tx.contact.findUnique({ where: { studentId: student.id } });
   if (!contact) {
@@ -53,10 +69,10 @@ export async function resolveLead(tx: Tx, o: { studentId: string; leadId?: strin
   }
   if (!contact.studentId) await tx.contact.update({ where: { id: contact.id }, data: { studentId: student.id } });
 
-  const lead = await findOpenLead(tx, contact.id) ?? await startNewDeal(tx, contact, { authorId: o.authorId, why: "Сделка создана при оформлении продажи" });
-  const other = await tx.sale.findFirst({ where: { leadId: lead.id, cancelledAt: null, id: o.saleId ? { not: o.saleId } : undefined }, select: { id: true } });
-  if (other) throw new UserError("По открытой сделке этого клиента уже есть заказ — откройте его и измените состав или примите оплату");
-  return lead.id;
+  // The chat's own deal — not one opened for a friend.
+  const mine = await tx.lead.findFirst({ where: { contactId: contact.id, stage: open, OR: [{ studentId: null }, { studentId: student.id }] }, orderBy: { createdAt: "desc" }, select: { id: true } });
+  const lead = mine ?? await startNewDeal(tx, contact, { authorId: o.authorId, why: "Сделка создана при оформлении продажи" });
+  return free(lead.id);
 }
 
 /** Puts the deal where the money says: part paid → «Предоплата», paid in full → won, nothing paid → back to deciding. */

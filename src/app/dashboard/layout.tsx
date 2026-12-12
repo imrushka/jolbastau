@@ -6,6 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { Main } from "./_ui/main";
 import { Nav, type NavItem } from "./_ui/nav";
 import { ThemeToggle } from "./_ui/theme";
+import { Toaster } from "./_ui/toast";
 
 const inter = Inter({ subsets: ["latin", "cyrillic"], display: "swap" });
 
@@ -15,6 +16,7 @@ const NAV: { key: Section; href: string; label: string }[] = [
   { key: "dashboard", href: "/dashboard", label: "Дашборд" },
   { key: "leads", href: "/dashboard/leads", label: "Лиды" },
   { key: "sales", href: "/dashboard/sales", label: "Продажи" },
+  { key: "trials", href: "/dashboard/trials", label: "Пробные" },
   { key: "schedule", href: "/dashboard/schedule", label: "Расписание" },
   { key: "groups", href: "/dashboard/groups", label: "Группы" },
   { key: "students", href: "/dashboard/students", label: "Студенты" },
@@ -65,6 +67,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
         </div>
         <Main>{children}</Main>
       </div>
+      <Toaster />
     </div>
   );
 }

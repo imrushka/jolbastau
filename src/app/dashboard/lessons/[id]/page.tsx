@@ -178,7 +178,7 @@ export default async function LessonPage({ params }: PageProps<"/dashboard/lesso
                     <input type="hidden" name="status" value={cancelled ? "SCHEDULED" : "CANCELLED"} />
                     <SubmitButton variant="secondary">{cancelled ? "Вернуть занятие" : "Отменить занятие"}</SubmitButton>
                   </ActionForm>
-                  {!lesson.groupId && (
+                  {!lesson.groupId && lesson.type !== "TRIAL" && (
                     <ActionForm action={deleteLesson}>
                       <input type="hidden" name="id" value={lesson.id} />
                       <ConfirmButton>Удалить</ConfirmButton>
@@ -186,6 +186,7 @@ export default async function LessonPage({ params }: PageProps<"/dashboard/lesso
                   )}
                 </div>
                 {lesson.groupId && !cancelled && <p className="mt-2 text-xs text-gray-500">При отмене часы занятия возвращаются в курс группы — их можно поставить на другой день.</p>}
+                {lesson.type === "TRIAL" && <p className="mt-2 text-xs text-gray-500">Отменить с причиной или перенести пробный удобнее в разделе <a href="/dashboard/trials?when=all" className="underline">«Пробные»</a> или в чате клиента — там остаётся история и считается число переносов.</p>}
               </Card>
             )}
             {lesson.changes.length > 0 && (

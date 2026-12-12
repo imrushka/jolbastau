@@ -116,7 +116,8 @@ async function handleMessage(m: WzMessage, channelId: string | null): Promise<Cr
       await tx.lead.update({ where: { id: closed.id }, data: { activityAt: new Date() } });
       return { kind: "message", contactId: contact.id, leadId: closed.id, inbound: !out } satisfies CrmEvent;
     }
-    await tx.lead.update({ where: { id: lead.id }, data: { activityAt: new Date() } });
+    // One chat can carry several open deals (a client and the friend they brought): the message belongs to all of them.
+    await tx.lead.updateMany({ where: { contactId: contact.id, stage: { kind: { in: ["INBOX", "OPEN"] } } }, data: { activityAt: new Date() } });
     return { kind: "message", contactId: contact.id, leadId: lead.id, inbound: !out } satisfies CrmEvent;
   }, { timeout: 15_000 });
 }

@@ -49,6 +49,8 @@ export const SECTION_ROLES = {
   // CRM: funnel and WhatsApp chats. Admin only for now; sales managers are added later.
   leads: ["ADMIN"],
   sales: ["ADMIN", "BRANCH_MANAGER", "SALES"],
+  // Trial lessons: the list, booking, and the teachers' roster (sales managers see the roster, others edit it).
+  trials: ["ADMIN", "BRANCH_MANAGER", "SALES"],
   schedule: ["ADMIN", "BRANCH_MANAGER", "SALES", "TEACHER"],
   groups: ["ADMIN", "BRANCH_MANAGER"],
   students: ["ADMIN", "BRANCH_MANAGER", "SALES"],

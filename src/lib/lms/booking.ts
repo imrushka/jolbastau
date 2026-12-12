@@ -10,10 +10,11 @@
  */
 import { prisma } from "@/lib/prisma";
 import { freeRosterTeachers, freeTrialRooms, withinBranchHours } from "./availability";
+import { byPriority } from "./trial-rules";
 import { UserError } from "./errors";
 import { conflictMessage, findConflicts, type Db } from "./queries";
 import { TRIAL_MINUTES, type Slot } from "./schedule";
-import { fmtRange, isAligned, localParts, SLOT_MIN } from "./time";
+import { fmtRange, isAligned, SLOT_MIN } from "./time";
 
 const SCHEDULE_LOCK = 724_001;
 
@@ -63,85 +64,99 @@ export async function assertBookable(q: BookableQuery, db: Db = prisma): Promise
 export interface TrialOptions {
   branchId: string;
   startsAt: Date;
-  /** null/undefined = pick any free rostered teacher. */
+  /** null/undefined = the first free teacher in the branch's priority order. */
   teacherId?: string | null;
   studentId?: string | null;
   newStudent?: { name: string; phone?: string | null };
   notes?: string | null;
+  /** The deal this trial belongs to. */
+  leadId?: string | null;
+  /** The earlier trial this one replaces. */
+  rescheduledFromId?: string | null;
+  createdById?: string | null;
 }
 
 export interface TrialAvailability {
+  /** Free teachers, best priority first. */
   teacherIds: string[];
+  /** Free trial rooms, best priority first. */
   roomIds: string[];
 }
 
-/** Who can take a trial at this exact time, and which rooms are free (priority order). */
+/**
+ * Who can hold trials at a branch: active teachers who work there, in priority order, with
+ * their weekly windows. The heatmap, the booking and the guards all start from this.
+ */
+export async function trialRoster(branchId: string, db: Db = prisma) {
+  const members = await db.teacherBranch.findMany({
+    where: { branchId, teacher: { active: true } },
+    orderBy: [{ priority: "asc" }, { createdAt: "asc" }],
+    select: { teacherId: true, priority: true, teacher: { select: { name: true } } },
+  });
+  const order = members.map((m) => m.teacherId);
+  const windows = order.length ? await db.teacherAvailability.findMany({ where: { branchId, teacherId: { in: order } } }) : [];
+  return { order, windows, names: new Map(members.map((m) => [m.teacherId, m.teacher.name])) };
+}
+
+/** Who can take a trial at this exact time, and which rooms are free — both in priority order. */
 export async function trialAvailability(branchId: string, slot: Slot, db: Db = prisma): Promise<TrialAvailability> {
-  const weekday = localParts(slot.startsAt).weekday;
-  const [roster, rooms] = await Promise.all([
-    db.teacherAvailability.findMany({ where: { branchId, weekday, teacher: { active: true } } }),
+  const [{ order, windows }, rooms] = await Promise.all([
+    trialRoster(branchId, db),
     db.room.findMany({ where: { branchId, trialPriority: { not: null } }, select: { id: true, trialPriority: true } }),
   ]);
-  const teacherIds = [...new Set(roster.map((r) => r.teacherId))];
   const busy = await db.lesson.findMany({
     where: {
       status: "SCHEDULED",
       startsAt: { lt: slot.endsAt },
       endsAt: { gt: slot.startsAt },
-      OR: [{ roomId: { in: rooms.map((r) => r.id) } }, { teacherId: { in: teacherIds } }],
+      OR: [{ roomId: { in: rooms.map((r) => r.id) } }, { teacherId: { in: order } }],
     },
     select: { teacherId: true, roomId: true, startsAt: true, endsAt: true },
   });
   return {
-    teacherIds: freeRosterTeachers(roster, busy, slot),
+    teacherIds: byPriority(freeRosterTeachers(windows, busy, slot), order),
     roomIds: freeTrialRooms(rooms.map((r) => ({ id: r.id, trialPriority: r.trialPriority! })), busy, slot),
   };
 }
 
-/** Books a 30-minute trial; usable from forms and (later) the AmoCRM webhook. */
-export async function bookTrial(o: TrialOptions) {
+/** Books a 30-minute trial inside a schedule transaction (see scheduleTx). */
+export async function bookTrialTx(tx: Db, o: TrialOptions) {
   const slot = { startsAt: o.startsAt, endsAt: new Date(o.startsAt.getTime() + TRIAL_MINUTES * 60_000) };
   if (slot.startsAt < new Date()) throw new UserError("Нельзя записать на прошедшее время");
 
-  return scheduleTx(async (tx) => {
-    await assertBookable({ branchId: o.branchId, slots: [slot], studentIds: o.studentId ? [o.studentId] : [] }, tx);
-    const avail = await trialAvailability(o.branchId, slot, tx);
-    if (avail.roomIds.length === 0) throw new UserError("Нет свободной аудитории для пробного в это время");
-    if (avail.teacherIds.length === 0) throw new UserError("Нет свободного преподавателя по графику в это время");
+  await assertBookable({ branchId: o.branchId, slots: [slot], studentIds: o.studentId ? [o.studentId] : [] }, tx);
+  const avail = await trialAvailability(o.branchId, slot, tx);
+  if (avail.roomIds.length === 0) throw new UserError("Нет свободной аудитории для пробного в это время");
+  if (avail.teacherIds.length === 0) throw new UserError("Нет свободного преподавателя по графику в это время");
 
-    let teacherId = o.teacherId ?? null;
-    if (teacherId && !avail.teacherIds.includes(teacherId)) {
-      throw new UserError("Этот преподаватель не работает по графику в это время или уже занят");
-    }
-    if (!teacherId) {
-      // Spread trials: pick the free teacher with the fewest lessons that day.
-      const dayStart = new Date(slot.startsAt.getTime() - localParts(slot.startsAt).minutes * 60_000);
-      const dayEnd = new Date(dayStart.getTime() + 24 * 3600_000);
-      const loads = await tx.lesson.groupBy({
-        by: ["teacherId"],
-        where: { teacherId: { in: avail.teacherIds }, status: "SCHEDULED", startsAt: { gte: dayStart, lt: dayEnd } },
-        _count: true,
-      });
-      const load = new Map(loads.map((l) => [l.teacherId, l._count]));
-      teacherId = [...avail.teacherIds].sort((a, b) => (load.get(a) ?? 0) - (load.get(b) ?? 0))[0];
-    }
+  if (o.teacherId && !avail.teacherIds.includes(o.teacherId)) {
+    throw new UserError("Этот преподаватель не работает по графику в это время или уже занят");
+  }
+  const teacherId = o.teacherId ?? avail.teacherIds[0];
 
-    let studentId = o.studentId ?? null;
-    if (!studentId) {
-      if (!o.newStudent?.name) throw new UserError("Выберите студента или введите имя нового");
-      studentId = (await tx.student.create({ data: { name: o.newStudent.name, phone: o.newStudent.phone ?? null } })).id;
-    }
+  let studentId = o.studentId ?? null;
+  if (!studentId) {
+    if (!o.newStudent?.name) throw new UserError("Выберите студента или введите имя нового");
+    studentId = (await tx.student.create({ data: { name: o.newStudent.name, phone: o.newStudent.phone ?? null } })).id;
+  }
 
-    return tx.lesson.create({
-      data: {
-        type: "TRIAL",
-        ...slot,
-        branchId: o.branchId,
-        roomId: avail.roomIds[0],
-        teacherId,
-        notes: o.notes ?? null,
-        attendances: { create: { studentId } },
-      },
-    });
+  return tx.lesson.create({
+    data: {
+      type: "TRIAL",
+      ...slot,
+      branchId: o.branchId,
+      roomId: avail.roomIds[0],
+      teacherId,
+      notes: o.notes ?? null,
+      leadId: o.leadId ?? null,
+      rescheduledFromId: o.rescheduledFromId ?? null,
+      createdById: o.createdById ?? null,
+      attendances: { create: { studentId } },
+    },
   });
+}
+
+/** Books a 30-minute trial; usable from forms and (later) outside integrations. */
+export function bookTrial(o: TrialOptions) {
+  return scheduleTx((tx) => bookTrialTx(tx, o));
 }

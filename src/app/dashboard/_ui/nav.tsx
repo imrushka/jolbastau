@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Building2, CalendarDays, GraduationCap, LayoutDashboard, MessagesSquare, ShoppingBag, SquareKanban, UserCog, Users, UsersRound } from "lucide-react";
+import { Building2, CalendarClock, CalendarDays, GraduationCap, LayoutDashboard, MessagesSquare, ShoppingBag, SquareKanban, UserCog, Users, UsersRound } from "lucide-react";
 
 const ICONS = {
   dashboard: LayoutDashboard,
   leads: MessagesSquare,
   sales: ShoppingBag,
+  trials: CalendarClock,
   schedule: CalendarDays,
   groups: UsersRound,
   students: Users,

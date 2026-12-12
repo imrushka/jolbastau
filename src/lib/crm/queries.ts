@@ -4,6 +4,7 @@ import type { BoardDTO, ChatRowDTO, LeadCardDTO, LeadFullDTO, MessageDTO, MsgSta
 import { normalizePhone } from "./phone";
 import { getSettings } from "./settings";
 import { certState, contentsText, orderState } from "@/lib/lms/pricing";
+import { leadTrials } from "@/lib/lms/trials";
 
 export const PAGE_LEADS = 30;
 export const PAGE_MESSAGES = 60;
@@ -29,6 +30,15 @@ export function toCard(l: CardRow): LeadCardDTO {
       lastMessageOut: l.contact.lastMessageOut, lastMessageStatus: l.contact.lastMessageStatus as MsgStatus | null,
     },
   };
+}
+
+/** Adds the trial patch to a page of cards (one query for all of them). */
+export async function withTrials(cards: LeadCardDTO[]): Promise<LeadCardDTO[]> {
+  const trials = await leadTrials(cards.map((c) => c.id));
+  return cards.map((c) => {
+    const t = trials.get(c.id);
+    return t ? { ...c, trial: { state: t.state, startsAt: t.startsAt, reschedules: t.reschedules } } : c;
+  });
 }
 
 /** Search across deal name, client name, phone and deal number. */
@@ -84,12 +94,13 @@ export async function getBoard(q: string, me: { id: string; name: string }): Pro
   const [lists, returned] = await Promise.all([Promise.all(stages.map((s) => stageLeads(s.id, q))), returnedCards(q)]);
   const byStage = new Map(totals.map((t) => [t.stageId, t]));
   const extra = (kind: string) => (kind === "INBOX" ? returned : []);
+  const cards = await Promise.all(lists.map((l) => withTrials(l.slice(0, PAGE_LEADS).map(toCard))));
   return {
     stages: stages.map((s, i) => ({
       id: s.id, name: s.name, color: s.color, kind: s.kind, position: s.position,
       count: (byStage.get(s.id)?._count._all ?? 0) + extra(s.kind).length,
       sum: byStage.get(s.id)?._sum.budget ?? 0,
-      leads: [...extra(s.kind), ...lists[i].slice(0, PAGE_LEADS).map(toCard)],
+      leads: [...extra(s.kind), ...cards[i]],
       hasMore: lists[i].length > PAGE_LEADS,
     })),
     reasons,
@@ -126,17 +137,20 @@ export async function getLead(id: string): Promise<LeadFullDTO | null> {
     where: { id },
     include: {
       contact: true,
+      student: { select: { id: true, name: true } },
       events: { orderBy: { createdAt: "asc" }, include: { author: { select: { name: true } } } },
       tasks: { orderBy: [{ doneAt: { sort: "desc", nulls: "first" } }, { dueAt: "asc" }], include: { assignee: { select: { name: true } } } },
     },
   });
   if (!lead) return null;
-  const [page, others, settings, sales] = await Promise.all([
+  const [page, others, settings, sales, trials] = await Promise.all([
     getMessages(lead.contactId),
     prisma.lead.findMany({ where: { contactId: lead.contactId, id: { not: id } }, orderBy: { createdAt: "desc" }, include: { stage: true } }),
     getSettings(),
     prisma.sale.findMany({ where: { leadId: id }, orderBy: { createdAt: "desc" }, include: { payments: true, branch: { select: { certDays: true } } } }),
+    leadTrials([id]),
   ]);
+  const other = !!lead.studentId && lead.studentId !== lead.contact.studentId;
   const sale = sales.find((s) => !s.cancelledAt) ?? sales[0] ?? null;
   const state = sale ? orderState(sale) : null;
   const cert = sale && state ? certState(sale, state.status, sale.branch?.certDays ?? 75) : null;
@@ -153,6 +167,8 @@ export async function getLead(id: string): Promise<LeadFullDTO | null> {
       id: lead.contact.id, name: lead.contact.name, phone: lead.contact.phone, chatType: lead.contact.chatType,
       lastInboundAt: lead.contact.lastInboundAt?.toISOString() ?? null, studentId: lead.contact.studentId, unread: lead.contact.unread, attention: lead.contact.attentionAt != null,
     },
+    person: { studentId: lead.studentId ?? lead.contact.studentId, name: other ? (lead.student?.name ?? lead.name) : lead.contact.name, other },
+    trial: trials.get(id) ?? null,
     events: lead.events.map((e) => ({ id: e.id, kind: e.kind, text: e.text, authorName: e.author?.name ?? null, createdAt: e.createdAt.toISOString() })),
     tasks: lead.tasks.map((t) => ({ id: t.id, text: t.text, dueAt: t.dueAt.toISOString(), doneAt: t.doneAt?.toISOString() ?? null, result: t.result, assigneeName: t.assignee?.name ?? null })),
     messages: page.messages,

@@ -18,14 +18,16 @@ const NOTE = { trialMissed: "Не пришёл на пробный урок", tr
  * Moves the student's open lead along the funnel. Best effort: a problem here
  * must never break booking a trial or recording a sale, so it only logs.
  */
-export async function leadProgress(studentId: string, step: Step, authorId?: string | null): Promise<void> {
+export async function leadProgress(studentId: string, step: Step, authorId?: string | null, trialLeadId?: string | null): Promise<void> {
   try {
     const leadId = await prisma.$transaction(async (tx) => {
-      const contact = await tx.contact.findUnique({ where: { studentId }, select: { id: true, name: true } });
-      if (!contact) return null;
-      let lead = await findOpenLead(tx, contact.id);
+      // A trial knows its deal; older ones are found through the client's chat.
+      const own = trialLeadId ? await tx.lead.findFirst({ where: { id: trialLeadId, stage: { kind: { in: ["INBOX", "OPEN"] } } }, include: { stage: true } }) : null;
+      const contact = own ? null : await tx.contact.findUnique({ where: { studentId }, select: { id: true, name: true } });
+      if (!own && !contact) return null;
+      let lead = own ?? (await findOpenLead(tx, contact!.id));
       // A client whose deals are all closed is booked for a trial: that is a new sale, so the funnel gets a new deal.
-      if (!lead && step.kind === "trialBooked" && (await tx.lead.count({ where: { contactId: contact.id } })) > 0) {
+      if (!lead && contact && step.kind === "trialBooked" && (await tx.lead.count({ where: { contactId: contact.id } })) > 0) {
         await startNewDeal(tx, contact, { authorId, why: "Клиент снова записан на пробный урок", stageId: TARGET.trialBooked });
         lead = await findOpenLead(tx, contact.id);
       }

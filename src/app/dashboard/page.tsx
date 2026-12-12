@@ -81,7 +81,7 @@ export default async function DashboardHome() {
         actions={
           <>
             <LinkButton href="/dashboard/sales/new">Новая продажа</LinkButton>
-            <LinkButton href="/dashboard/sales?tab=trials" variant="secondary">Записать на пробное</LinkButton>
+            <LinkButton href="/dashboard/trials" variant="secondary">Записать на пробное</LinkButton>
           </>
         }
       />

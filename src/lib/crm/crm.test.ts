@@ -109,3 +109,38 @@ test("Wazzup error codes are explained in Russian", () => {
   assert.equal(errorText("SOMETHING_NEW", "weird"), "weird");
   assert.equal(errorText(null, null), "Не удалось отправить");
 });
+
+// ---------------------------------------------------------------- statistics
+
+import { fmtWait, inWorkHours, summarize } from "./stats-rules";
+
+test("answer time: mean, median and speed shares over answered waits only", () => {
+  const at = (min: number) => new Date(Date.UTC(2026, 11, 14, 6, min));
+  const s = summarize([
+    { asked: at(0), answered: at(2), authorId: "u" },
+    { asked: at(0), answered: at(10), authorId: "u" },
+    { asked: at(0), answered: at(48), authorId: null },
+    { asked: at(0), answered: null, authorId: null },
+  ]);
+  assert.equal(s.answered, 3);
+  assert.equal(s.open, 1);
+  assert.equal(s.meanMs, 20 * 60_000);
+  assert.equal(s.medianMs, 10 * 60_000);
+  assert.equal(s.within5, 33);
+  assert.equal(s.within15, 67);
+  assert.deepEqual(summarize([]), { answered: 0, open: 0, meanMs: null, medianMs: null, within5: null, within15: null });
+});
+
+test("answer time is written the way people say it", () => {
+  assert.equal(fmtWait(null), "—");
+  assert.equal(fmtWait(45_000), "45 сек");
+  assert.equal(fmtWait(12 * 60_000), "12 мин");
+  assert.equal(fmtWait(185 * 60_000), "3 ч 05 мин");
+  assert.equal(fmtWait(52 * 3_600_000), "2 дн 4 ч");
+});
+
+test("working hours for answers are 09:00–21:00 Almaty", () => {
+  assert.equal(inWorkHours(new Date("2026-12-14T04:00:00Z")), true); // 09:00
+  assert.equal(inWorkHours(new Date("2026-12-14T03:59:00Z")), false); // 08:59
+  assert.equal(inWorkHours(new Date("2026-12-14T16:00:00Z")), false); // 21:00
+});

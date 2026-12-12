@@ -5,7 +5,9 @@ import { refresh } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 import { assertBranch, requireRole } from "@/lib/lms/access";
+import { scheduleTx } from "@/lib/lms/booking";
 import { syncOverbookedTasks } from "@/lib/lms/tasks";
+import { assertTrialsCovered } from "@/lib/lms/trials";
 import { defaultPrices } from "@/lib/lms/pricing";
 import { bool, formAction, int, ints, req, str, time, UserError } from "./util";
 
@@ -49,7 +51,12 @@ export const updateBranch = formAction(async (fd) => {
   const viewer = await requireRole("ADMIN", "BRANCH_MANAGER");
   const id = req(fd, "id", "id");
   assertBranch(viewer, id);
-  await prisma.branch.update({ where: { id }, data: { ...branchData(fd), ...(viewer.role === "ADMIN" ? saleSettings(fd) : {}) } });
+  const data = { ...branchData(fd), ...(viewer.role === "ADMIN" ? saleSettings(fd) : {}) };
+  // Shorter hours or fewer working days must not strand a booked trial.
+  await scheduleTx(async (tx) => {
+    await tx.branch.update({ where: { id }, data });
+    await assertTrialsCovered(tx, { branchId: id });
+  });
   refresh();
   return { message: "Сохранено" };
 });
@@ -99,6 +106,8 @@ export const deleteRoom = formAction(async (fd) => {
   const room = await prisma.room.findUniqueOrThrow({ where: { id: req(fd, "id", "id") } });
   assertBranch(viewer, room.branchId);
   if (await prisma.group.count({ where: { roomId: room.id } })) throw new UserError("Аудиторию использует группа");
+  const ahead = await prisma.lesson.count({ where: { roomId: room.id, status: "SCHEDULED", endsAt: { gt: new Date() } } });
+  if (ahead) throw new UserError(`В аудитории ещё стоят занятия (${ahead}) — перенесите или отмените их, потом удаляйте`);
   await prisma.room.delete({ where: { id: room.id } });
   refresh();
   return null;
@@ -110,7 +119,8 @@ export const setTrialRoom = formAction(async (fd) => {
   const room = await prisma.room.findUniqueOrThrow({ where: { id: req(fd, "id", "id") } });
   assertBranch(viewer, room.branchId);
   const what = str(fd, "what");
-  await prisma.$transaction(async (tx) => {
+  await scheduleTx(async (db) => {
+    const tx = db as Prisma.TransactionClient;
     const ids = await trialOrder(tx, room.branchId);
     const i = ids.indexOf(room.id);
     if (what === "add" && i === -1) ids.push(room.id);
@@ -121,6 +131,7 @@ export const setTrialRoom = formAction(async (fd) => {
       [ids[i], ids[j]] = [ids[j], ids[i]];
     } else return;
     await saveTrialOrder(tx, room.branchId, ids);
+    if (what === "remove") await assertTrialsCovered(tx, { branchId: room.branchId });
   });
   refresh();
   return null;

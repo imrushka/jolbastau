@@ -1,4 +1,5 @@
 // Shapes exchanged between the CRM API and the browser. Dates travel as ISO strings.
+import type { TrialInfo, TrialState } from "@/lib/lms/trial-rules";
 
 export type MsgStatus = "QUEUED" | "SENT" | "DELIVERED" | "READ" | "FAILED" | "INBOUND";
 export type StageKind = "INBOX" | "OPEN" | "WON" | "LOST";
@@ -39,6 +40,8 @@ export interface LeadCardDTO {
   nextTaskAt: string | null;
   /** Set on a card shown in «Неразобранное» for a closed deal whose client has written again. */
   returned?: { kind: "WON" | "LOST"; stageName: string } | null;
+  /** The deal's current trial, for the patch on the card. */
+  trial?: { state: TrialState; startsAt: string; reschedules: number } | null;
   contact: { id: string; name: string; phone: string | null } & ChatSummary;
 }
 
@@ -60,6 +63,10 @@ export interface LeadFullDTO {
     responsibleId: string | null; lossReasonId: string | null; closedAt: string | null; createdAt: string;
   };
   contact: { id: string; name: string; phone: string | null; chatType: string; lastInboundAt: string | null; studentId: string | null; unread: number; /** A closed client wrote and nobody has answered or dismissed it yet. */ attention: boolean };
+  /** Who the deal is about: the contact, or somebody they bring along (then `other`). */
+  person: { studentId: string | null; name: string; other: boolean };
+  /** The deal's current trial (the latest entry of its reschedule chain). */
+  trial: TrialInfo | null;
   events: LeadEventDTO[];
   tasks: LeadTaskDTO[];
   messages: MessageDTO[];

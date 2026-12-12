@@ -3,9 +3,12 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, CheckCheck, Plus, Search } from "lucide-react";
 import type { BoardDTO, BoardStageDTO, LeadCardDTO } from "@/lib/crm/dto";
-import { api, ding, fmtPhone, fmtShort, money, useLive, useNow } from "./client";
+import { api, ding, fmtPhone, fmtShort, fmtTime, money, useLive, useNow } from "./client";
 import { LeadPanel, prefetchLead } from "./LeadPanel";
+import { TRIAL_STAGE } from "@/lib/lms/trial-rules";
 import { Select } from "../../_ui/controls";
+import { TrialPatch } from "../../_ui/trial-bits";
+import { TrialDialog } from "../../_ui/trial-dialog";
 import { CrmBar } from "./Tabs";
 
 /** Keeps `?lead=<id>` in the address bar in step with the open card, so Back closes it and links can be shared. */
@@ -39,6 +42,7 @@ export function Board() {
   const [dragging, setDragging] = useState<LeadCardDTO | null>(null);
   const [over, setOver] = useState<string | null>(null);
   const [lostDrop, setLostDrop] = useState<{ lead: LeadCardDTO; stageId: string } | null>(null);
+  const [trialFor, setTrialFor] = useState<LeadCardDTO | null>(null);
   const now = useNow();
   const seq = useRef(0);
   const query = useRef("");
@@ -104,6 +108,8 @@ export function Board() {
     setOver(null);
     if (!lead || lead.returned || lead.stageId === stage.id) return;
     if (stage.kind === "LOST") setLostDrop({ lead, stageId: stage.id });
+    // «Записан на пробный» is reached by booking a trial: the card stays put until one is on the schedule.
+    else if (stage.id === TRIAL_STAGE && !(lead.trial && (lead.trial.state === "UPCOMING" || lead.trial.state === "NOW"))) setTrialFor(lead);
     else void move(lead, stage.id);
   };
 
@@ -193,6 +199,8 @@ export function Board() {
         </Modal>
       )}
 
+      {trialFor && <TrialDialog mode={{ kind: "lead", leadId: trialFor.id, name: trialFor.contact.name }} onClose={() => setTrialFor(null)} onDone={() => void load()} />}
+
       {creating && board && <NewLead board={board} onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); void load(); setOpen(id); }} />}
     </>
   );
@@ -244,6 +252,13 @@ const Card = memo(function Card({ lead, selected, showTask, now, onOpen, onDrag 
           {c.unread > 0 && <span className="ml-auto shrink-0 rounded-full bg-emerald-500 px-1.5 text-[10px] font-bold leading-4 text-white">{c.unread}</span>}
         </p>
       )}
+      {lead.trial && !lead.returned && (
+        <p className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-gray-600">
+          <TrialPatch small state={lead.trial.state} reschedules={lead.trial.reschedules} />
+          <span>пробный {fmtShort(lead.trial.startsAt)}{lead.trial.state === "UPCOMING" ? `, ${fmtTime(lead.trial.startsAt)}` : ""}</span>
+        </p>
+      )}
+      {!lead.trial && lead.stageId === TRIAL_STAGE && !lead.returned && <p className="mt-1 text-[11px] font-medium text-amber-700">● Пробный не назначен</p>}
       <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px]">
         {showTask ? (
           task === null ? <span className="font-medium text-red-600">● Нет задач</span>

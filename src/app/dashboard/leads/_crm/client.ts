@@ -17,7 +17,10 @@ export async function api<T = { ok: true }>(url: string, init?: { method?: strin
     throw new Error("Нет связи с сервером");
   }
   const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error((data as { error?: string } | null)?.error ?? `Ошибка ${res.status}`);
+  if (!res.ok) {
+    const d = data as { error?: string; code?: string } | null;
+    throw Object.assign(new Error(d?.error ?? `Ошибка ${res.status}`), { code: d?.code });
+  }
   return data as T;
 }
 
@@ -162,36 +165,31 @@ if (typeof window !== "undefined") {
   window.addEventListener("keydown", unlock, { passive: true });
 }
 
-/** The "new message" sound: two low, rounded notes that fade quickly — noticeable, but not ringing. */
+/** The "new message" sound: one short, soft pop — a pure tone that drops in pitch and is gone in a tenth of a second. */
 export function ding() {
   const ctx = audioCtx();
   if (!ctx) return;
   const nowMs = Date.now();
-  if (nowMs - lastDing < 1500) return; // a burst of messages rings once
+  if (nowMs - lastDing < 1500) return; // a burst of messages pops once
   lastDing = nowMs;
   try {
-    const t0 = ctx.currentTime + 0.02;
-    // A low-pass filter takes the bright edge off; pure tones only, no overtones.
+    const at = ctx.currentTime + 0.02;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    // The low-pass filter keeps the start of the sound round instead of clicky.
     const soft = ctx.createBiquadFilter();
     soft.type = "lowpass";
-    soft.frequency.value = 1400;
-    soft.connect(ctx.destination);
-    // [frequency, start, peak level, length]
-    const tones: [number, number, number, number][] = [[523.25, 0, 0.42, 0.32], [659.25, 0.15, 0.42, 0.5]];
-    for (const [freq, start, level, length] of tones) {
-      const at = t0 + start;
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, at);
-      gain.gain.setValueAtTime(0, at);
-      gain.gain.linearRampToValueAtTime(level, at + 0.04);
-      gain.gain.exponentialRampToValueAtTime(0.0005, at + length);
-      gain.gain.linearRampToValueAtTime(0, at + length + 0.03);
-      osc.connect(gain).connect(soft);
-      osc.start(at);
-      osc.stop(at + length + 0.05);
-    }
+    soft.frequency.value = 900;
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(520, at);
+    osc.frequency.exponentialRampToValueAtTime(210, at + 0.09);
+    gain.gain.setValueAtTime(0, at);
+    gain.gain.linearRampToValueAtTime(0.55, at + 0.006);
+    gain.gain.exponentialRampToValueAtTime(0.0005, at + 0.13);
+    gain.gain.linearRampToValueAtTime(0, at + 0.15);
+    osc.connect(gain).connect(soft).connect(ctx.destination);
+    osc.start(at);
+    osc.stop(at + 0.17);
   } catch { /* no sound is fine */ }
 }
 

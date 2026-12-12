@@ -79,3 +79,16 @@ body {
 
 /* Thin scrollbars in the app's own colours. */
 [data-app] * { scrollbar-width: thin; scrollbar-color: var(--color-gray-300) transparent; }
+
+/* Confirmation toasts: drop in softly at the top (never over the message field), a thin bar runs out while «Отменить» is available. */
+@keyframes jb-toast {
+  from { opacity: 0; transform: translateY(-8px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .jb-toast { animation: none; }
+}
+@keyframes jb-toast-bar {
+  to { transform: scaleX(0); }
+}
+.jb-toast { animation: jb-toast 0.18s ease-out; }
+.jb-toast-bar { animation: jb-toast-bar linear forwards; }

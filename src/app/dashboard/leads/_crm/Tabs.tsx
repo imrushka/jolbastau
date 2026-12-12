@@ -8,6 +8,7 @@ const TABS = [
   { href: "/dashboard/leads", label: "Воронка" },
   { href: "/dashboard/leads/chats", label: "Чаты" },
   { href: "/dashboard/leads/tasks", label: "Задачи" },
+  { href: "/dashboard/leads/stats", label: "Статистика" },
   { href: "/dashboard/leads/settings", label: "Настройки" },
 ];
 
@@ -18,9 +19,9 @@ export function CrmBar({ children }: { children?: React.ReactNode }) {
   return (
     <header className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 border-b border-gray-200 bg-white px-4 py-2.5 md:px-6">
       <h1 className="text-lg font-semibold tracking-tight">Лиды</h1>
-      <nav className="inline-flex rounded-lg bg-gray-100 p-0.5">
+      <nav className="inline-flex max-w-full overflow-x-auto rounded-lg bg-gray-100 p-0.5">
         {TABS.map((t) => (
-          <Link key={t.href} href={t.href} className={`rounded-md px-3 py-1 text-sm font-medium ${pathname === t.href ? "bg-white text-gray-900 shadow-sm" : "text-gray-600 hover:text-gray-900"}`}>
+          <Link key={t.href} href={t.href} className={`shrink-0 rounded-md px-3 py-1 text-sm font-medium ${pathname === t.href ? "bg-white text-gray-900 shadow-sm" : "text-gray-600 hover:text-gray-900"}`}>
             {t.label}
           </Link>
         ))}

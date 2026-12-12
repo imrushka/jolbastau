@@ -125,7 +125,7 @@ export default async function TeacherPage({ params, searchParams }: PageProps<"/
 
         <div className="flex flex-col gap-6">
           <Card title="График для пробных (ростер)">
-            <p className="mb-3 text-sm text-gray-500">В эти окна преподаватель принимает пробные занятия — по ним строится тепловая карта в разделе «Продажи».</p>
+            <p className="mb-3 text-sm text-gray-500">В эти окна преподаватель принимает пробные занятия. Очередь между преподавателями и свободное время — в разделе «Пробные» → «График и свободное время».</p>
             {teacher.availability.length === 0 ? (
               <p className="text-sm text-gray-400">График не задан</p>
             ) : (

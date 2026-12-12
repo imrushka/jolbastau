@@ -40,6 +40,7 @@ model User {
   priceLists PriceList[] @relation("PriceListAuthor")
   refunds Refund[] @relation("RefundAuthor")
   cards   Lesson[] @relation("CardSubmitter")
+  lessonsCreated Lesson[] @relation("LessonCreator")
   tasks   Task[]   @relation("TaskAuthor")
   scheduleChanges ScheduleChange[] @relation("ScheduleChangeAuthor")
 
@@ -109,6 +110,7 @@ model Branch {
   sales        Sale[]
   managers     User[]                @relation("BranchManagers")
   availability TeacherAvailability[]
+  teachers     TeacherBranch[]
   tasks        Task[]
   scheduleChanges ScheduleChange[]
 
@@ -148,8 +150,25 @@ model Teacher {
   groups       Group[]
   lessons      Lesson[]
   availability TeacherAvailability[]
+  branches     TeacherBranch[]
 
   createdAt DateTime @default(now())
+}
+
+/// A teacher works at a branch (can be several). Only then can they have roster windows there.
+model TeacherBranch {
+  id        String  @id @default(cuid())
+  teacherId String
+  teacher   Teacher @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  branchId  String
+  branch    Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  /// Order in which free teachers are given a trial at this branch (1 = first).
+  priority  Int
+
+  createdAt DateTime @default(now())
+
+  @@unique([teacherId, branchId])
+  @@index([branchId, priority])
 }
 
 /// Weekly roster: when a teacher can take classes (trials) at a branch.
@@ -185,6 +204,8 @@ model Student {
   sales       Sale[]
   refunds     Refund[]
   contact     Contact?
+  /// Deals that are about this person (a client may also bring a friend: same chat, another deal).
+  leads       Lead[]
 
   createdAt DateTime @default(now())
 }
@@ -286,6 +307,20 @@ model Lesson {
 
   notes String?
 
+  /// TRIAL only: the deal this trial belongs to.
+  leadId String?
+  lead   Lead?   @relation(fields: [leadId], references: [id], onDelete: SetNull)
+  /// TRIAL only: the earlier trial (cancelled or missed) that this one replaces.
+  rescheduledFromId String? @unique
+  rescheduledFrom   Lesson? @relation("TrialReschedule", fields: [rescheduledFromId], references: [id], onDelete: SetNull)
+  rescheduledTo     Lesson? @relation("TrialReschedule")
+  /// Why it was cancelled: TEACHER, CLIENT, DEAL_CLOSED, RESCHEDULED, OTHER (+ free text after a colon).
+  cancelReason String?
+  /// TRIAL only: the manager marked "did not come" (by moving the deal), without an attendance card.
+  noShowAt DateTime?
+  createdById String?
+  createdBy   User?   @relation("LessonCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
   /// Attendance card: opens when the lesson ends; submitting it makes the lesson
   /// "conducted" — the teacher is paid and students' classes are deducted.
   cardSubmittedAt   DateTime?
@@ -304,6 +339,8 @@ model Lesson {
   @@index([branchId, startsAt])
   @@index([teacherId, startsAt])
   @@index([groupId])
+  @@index([leadId])
+  @@index([type, startsAt])
 }
 
 enum AttendanceStatus {
@@ -579,6 +616,9 @@ model Lead {
   responsible   User?       @relation("LeadResponsible", fields: [responsibleId], references: [id], onDelete: SetNull)
   lossReasonId  String?
   lossReason    LossReason? @relation(fields: [lossReasonId], references: [id], onDelete: SetNull)
+  /// The person this deal is about. Null = the contact themself (Contact.studentId).
+  studentId     String?
+  student       Student?    @relation(fields: [studentId], references: [id], onDelete: SetNull)
 
   closedAt       DateTime?
   stageChangedAt DateTime  @default(now())
@@ -591,10 +631,12 @@ model Lead {
   events LeadEvent[]
   tasks  LeadTask[]
   sales  Sale[]
+  trials Lesson[]
 
   @@index([stageId, activityAt(sort: Desc)])
   @@index([contactId])
   @@index([responsibleId])
+  @@index([studentId])
 }
 
 /// Lead history: notes and system events (created, stage moved, …).

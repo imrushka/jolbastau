@@ -5,6 +5,8 @@ import { redirect } from "next/navigation";
 import { refresh } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireRole } from "@/lib/lms/access";
+import { scheduleTx } from "@/lib/lms/booking";
+import { assertTrialsCovered } from "@/lib/lms/trials";
 import { bool, formAction, int, opt, req, str, UserError } from "./util";
 
 function teacherData(fd: FormData) {
@@ -50,7 +52,12 @@ export const updateTeacher = formAction(async (fd) => {
   const current = await prisma.teacher.findUniqueOrThrow({ where: { id } });
   const data = teacherData(fd);
   const userId = await loginFor(fd, data.name, current.userId);
-  await prisma.teacher.update({ where: { id }, data: { ...data, userId, active: bool(fd, "active") } });
+  const active = bool(fd, "active");
+  await scheduleTx(async (tx) => {
+    await tx.teacher.update({ where: { id }, data: { ...data, userId, active } });
+    // «Не работает» while trials are booked on them: hand those over first.
+    if (!active && current.active) await assertTrialsCovered(tx, { teacherId: id });
+  });
   refresh();
   return { message: "Сохранено" };
 });

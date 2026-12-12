@@ -5,7 +5,7 @@ import { refresh } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { AccessError, assertBranch, canManageBranch, requireRole, type Viewer } from "@/lib/lms/access";
 import { rosterCovers } from "@/lib/lms/availability";
-import { assertBookable, bookTrial, scheduleTx } from "@/lib/lms/booking";
+import { assertBookable, scheduleTx } from "@/lib/lms/booking";
 import { logChange, syncGroup, unplacedMinutes } from "@/lib/lms/course";
 import { getBalance } from "@/lib/lms/queries";
 import { MAX_LESSON_MIN, TRIAL_MINUTES, type Slot } from "@/lib/lms/schedule";
@@ -39,24 +39,6 @@ export const createDrivingLesson = formAction(async (fd) => {
   });
   if (str(fd, "back") === "student") redirect(`/dashboard/students/${studentId}`);
   redirect(`/dashboard/lessons/${lesson.id}`);
-});
-
-/** Manual trial booking — same rules as the (future) AmoCRM path, via bookTrial(). */
-export const createTrial = formAction(async (fd) => {
-  const viewer = await requireRole("ADMIN", "BRANCH_MANAGER", "SALES");
-  const branchId = viewer.role === "BRANCH_MANAGER" ? viewer.branchId! : req(fd, "branchId", "Филиал");
-  const trial = await bookTrial({
-    branchId,
-    startsAt: parseLocal(date(fd, "date", "Дата"), time(fd, "time", "Время")),
-    teacherId: opt(fd, "teacherId"),
-    studentId: opt(fd, "studentId"),
-    newStudent: { name: str(fd, "newName"), phone: opt(fd, "newPhone") },
-    notes: opt(fd, "notes"),
-  });
-  const booked = await prisma.attendance.findFirst({ where: { lessonId: trial.id }, select: { studentId: true } });
-  if (booked) await leadProgress(booked.studentId, { kind: "trialBooked", when: fmtDateTime(trial.startsAt) }, viewer.id);
-  refresh();
-  return { message: "Пробное занятие записано" };
 });
 
 async function loadEditable(viewer: Viewer, id: string) {
@@ -185,6 +167,16 @@ export const setLessonStatus = formAction(async (fd) => {
   const status = str(fd, "status") === "CANCELLED" ? "CANCELLED" : "SCHEDULED";
   if (status === lesson.status) return null;
   await scheduleTx(async (tx) => {
+    if (status === "SCHEDULED" && lesson.type === "TRIAL") {
+      // A trial that was replaced, or whose client is booked again, stays in the past: one live trial per person.
+      const next = await tx.lesson.findFirst({ where: { rescheduledFromId: lesson.id }, select: { startsAt: true } });
+      if (next) throw new UserError(`Этот пробный перенесён на ${fmtDateTime(next.startsAt)} — вернуть его нельзя, работайте с новой записью`);
+      const live = await tx.lesson.findFirst({
+        where: { type: "TRIAL", status: "SCHEDULED", id: { not: lesson.id }, startsAt: { gt: new Date() }, attendances: { some: { studentId: { in: lesson.attendances.map((a) => a.studentId) } } } },
+        select: { startsAt: true },
+      });
+      if (live) throw new UserError(`У клиента уже есть пробный ${fmtDateTime(live.startsAt)} — второй не нужен`);
+    }
     if (status === "SCHEDULED") {
       // Restoring puts it back on the schedule — the slot must still be free…
       await assertBookable(
@@ -198,7 +190,7 @@ export const setLessonStatus = formAction(async (fd) => {
         if (need > free) throw new UserError(`Часы этого занятия уже расставлены по другим: в курсе свободно ${fmtHours(Math.max(0, free))}, нужно ${fmtHours(need)}`);
       }
     }
-    await tx.lesson.update({ where: { id: lesson.id }, data: { status } });
+    await tx.lesson.update({ where: { id: lesson.id }, data: { status, ...(status === "SCHEDULED" ? { cancelReason: null } : {}) } });
     if (lesson.groupId) await syncGroup(tx, lesson.groupId);
     await logChange(tx, {
       branchId: lesson.branchId, lessonId: lesson.id, groupId: lesson.groupId, authorId: viewer.id,
@@ -213,6 +205,8 @@ export const deleteLesson = formAction(async (fd) => {
   const viewer = await requireRole("ADMIN", "BRANCH_MANAGER", "SALES");
   const lesson = await loadEditable(viewer, req(fd, "id", "id"));
   if (lesson.groupId) throw new UserError("Занятие группы нельзя удалить — отмените его");
+  // Trials are kept for the history of the deal and for the statistics.
+  if (lesson.type === "TRIAL") throw new UserError("Пробное занятие нельзя удалить — отмените его, запись останется в истории");
   if (lesson.cardSubmittedAt) throw new UserError("Занятие проведено — удалить нельзя");
   await prisma.lesson.delete({ where: { id: lesson.id } });
   redirect("/dashboard/schedule");
@@ -274,7 +268,7 @@ export const submitCard = formAction(async (fd) => {
   if (lesson.type === "TRIAL" && !lesson.cardSubmittedAt) {
     for (const m of marks) {
       const studentId = lesson.attendances.find((a) => a.id === m.id)?.studentId;
-      if (studentId) await leadProgress(studentId, { kind: m.status === "PRESENT" ? "trialDone" : "trialMissed" }, viewer.id);
+      if (studentId) await leadProgress(studentId, { kind: m.status === "PRESENT" ? "trialDone" : "trialMissed" }, viewer.id, lesson.leadId);
     }
   }
   refresh();

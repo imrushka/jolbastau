@@ -174,3 +174,63 @@ test("teacher warning: 7 days before start, danger once started, none when assig
   assert.equal(teacherWarning({ teacherId: null, firstLessonAt: start("2026-12-01") }, now)?.level, "danger");
   assert.equal(teacherWarning({ teacherId: "t", firstLessonAt: start("2026-12-09") }, now), null);
 });
+
+// ---------------------------------------------------------------- trials
+
+import { byPriority, canReschedule, cancelReasonText, trialState, uncovered } from "./trial-rules";
+
+const trialAt = (date: string, time: string) => ({ status: "SCHEDULED", startsAt: parseLocal(date, time), endsAt: new Date(parseLocal(date, time).getTime() + 30 * 60_000), cardSubmittedAt: null as Date | null, noShowAt: null as Date | null, attendance: null as string | null });
+
+test("trial state follows the clock until somebody marks it", () => {
+  const t = trialAt("2026-12-14", "10:00");
+  assert.equal(trialState(t, parseLocal("2026-12-14", "09:59")), "UPCOMING");
+  assert.equal(trialState(t, parseLocal("2026-12-14", "10:10")), "NOW");
+  assert.equal(trialState(t, parseLocal("2026-12-14", "10:30")), "AWAITING");
+});
+
+test("trial state: cancel beats everything, the card beats the manager's mark", () => {
+  const now = parseLocal("2026-12-14", "12:00");
+  const t = trialAt("2026-12-14", "10:00");
+  assert.equal(trialState({ ...t, noShowAt: now }, now), "NO_SHOW");
+  assert.equal(trialState({ ...t, cardSubmittedAt: now, attendance: "PRESENT" }, now), "DONE");
+  assert.equal(trialState({ ...t, cardSubmittedAt: now, attendance: "ABSENT" }, now), "NO_SHOW");
+  // The teacher's card says the client came, although the manager had marked a no-show.
+  assert.equal(trialState({ ...t, noShowAt: now, cardSubmittedAt: now, attendance: "PRESENT" }, now), "DONE");
+  assert.equal(trialState({ ...t, status: "CANCELLED", cardSubmittedAt: now, attendance: "PRESENT" }, now), "CANCELLED");
+});
+
+test("only a held or running trial cannot be rescheduled", () => {
+  assert.deepEqual((["UPCOMING", "NOW", "AWAITING", "DONE", "NO_SHOW", "CANCELLED"] as const).filter(canReschedule), ["UPCOMING", "AWAITING", "NO_SHOW", "CANCELLED"]);
+});
+
+test("cancel reason is shown with its note", () => {
+  assert.equal(cancelReasonText("TEACHER"), "преподаватель не может");
+  assert.equal(cancelReasonText("OTHER: сломался тренажёр: до среды"), "другое — сломался тренажёр: до среды");
+  assert.equal(cancelReasonText(null), "");
+});
+
+test("a booked trial is uncovered when the roster, the branch or the room no longer fit", () => {
+  const start = parseLocal("2026-12-14", "10:00"); // Monday
+  const ok = {
+    slot: { startsAt: start, endsAt: new Date(start.getTime() + 30 * 60_000) },
+    teacherId: "t1",
+    roomId: "r1",
+    branch: { opensAt: "09:00", closesAt: "21:00", workDays: [1, 2, 3, 4, 5, 6] },
+    roster: [{ teacherId: "t1", weekday: 1, startTime: "09:00", endTime: "13:00" }],
+    memberIds: ["t1", "t2"],
+    trialRoomIds: ["r1"],
+  };
+  assert.equal(uncovered(ok), null);
+  assert.match(uncovered({ ...ok, roster: [{ ...ok.roster[0], startTime: "10:30" }] })!, /по графику/);
+  assert.match(uncovered({ ...ok, roster: [] })!, /по графику/);
+  assert.match(uncovered({ ...ok, memberIds: ["t2"] })!, /не работает в этом филиале/);
+  assert.match(uncovered({ ...ok, branch: { ...ok.branch, workDays: [2, 3] } })!, /филиал/);
+  assert.match(uncovered({ ...ok, branch: { ...ok.branch, opensAt: "11:00" } })!, /филиал/);
+  assert.match(uncovered({ ...ok, trialRoomIds: [] })!, /аудитория/);
+  assert.match(uncovered({ ...ok, teacherId: null })!, /нет преподавателя/);
+});
+
+test("free teachers are offered in the branch's order; strangers go last", () => {
+  assert.deepEqual(byPriority(["c", "a", "x", "b"], ["a", "b", "c"]), ["a", "b", "c", "x"]);
+  assert.deepEqual(byPriority([], ["a"]), []);
+});

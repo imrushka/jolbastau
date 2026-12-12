@@ -133,7 +133,7 @@ export default async function SchedulePage({ searchParams }: PageProps<"/dashboa
         actions={
           canBook && (
             <>
-              <LinkButton href="/dashboard/sales?tab=trials" variant="secondary">+ Пробное</LinkButton>
+              <LinkButton href="/dashboard/trials" variant="secondary">+ Пробное</LinkButton>
               {viewer.role !== "SALES" && <LinkButton href="/dashboard/groups/new">+ Группа</LinkButton>}
             </>
           )

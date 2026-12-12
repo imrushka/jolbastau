@@ -1,19 +1,21 @@
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { branchFilter, requireSection } from "@/lib/lms/access";
 import { monthRange } from "@/lib/lms/payroll";
 import { CERT_LABEL, certState, contentsText, ORDER_STATUS_LABEL, orderState } from "@/lib/lms/pricing";
 import { fmtDate, fmtDateTime, fmtMoney } from "@/lib/lms/time";
 import { Badge, LinkButton, PageHeader, Stat, Table, Td } from "../_ui/ui";
-import { Trials } from "./trials";
 
-const TABS = [["sales", "Продажи"], ["debts", "Предоплаты и долги"], ["certs", "Сертификаты"], ["trials", "Пробные занятия"]] as const;
+const TABS = [["sales", "Продажи"], ["debts", "Предоплаты и долги"], ["certs", "Сертификаты"]] as const;
 const STATUS_TONE = { CANCELLED: "gray", UNPAID: "red", PREPAID: "amber", PAID: "green" } as const;
 const DAY = 86_400_000;
 
 export default async function SalesPage({ searchParams }: PageProps<"/dashboard/sales">) {
   const viewer = await requireSection("sales");
   const sp = await searchParams;
+  // Trials used to be a tab here; they have their own section now.
+  if (sp.tab === "trials") redirect(`/dashboard/trials${typeof sp.student === "string" ? `?student=${encodeURIComponent(sp.student)}` : ""}`);
   const tab = TABS.find(([k]) => k === sp.tab)?.[0] ?? "sales";
   const scope = branchFilter(viewer);
   const month = monthRange();
@@ -31,11 +33,6 @@ export default async function SalesPage({ searchParams }: PageProps<"/dashboard/
       ))}
     </div>
   );
-
-  if (tab === "trials") {
-    const one = (k: string) => (typeof sp[k] === "string" ? (sp[k] as string) : "");
-    return <Trials viewer={viewer} tabs={tabs} branchParam={one("branch")} dateParam={one("date")} slotParam={one("slot")} studentParam={one("student")} />;
-  }
 
   const salesScope = viewer.role === "SALES" ? { managerId: viewer.id } : scope;
   const header = (
