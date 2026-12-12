@@ -1,4 +1,5 @@
-// Keeps the funnel in step with what happens in the school: a booked trial, a conducted trial, a sale.
+// Keeps the funnel in step with what happens in the school: a booked trial, a conducted trial.
+// Sales move the deal through src/lib/lms/orders.ts (payments decide the stage).
 import { prisma } from "@/lib/prisma";
 import { emit } from "./bus";
 import { findOpenLead, logEvent, moveLead, startNewDeal } from "./leads";
@@ -6,8 +7,7 @@ import { findOpenLead, logEvent, moveLead, startNewDeal } from "./leads";
 type Step =
   | { kind: "trialBooked"; when: string }
   | { kind: "trialDone" }
-  | { kind: "trialMissed" }
-  | { kind: "sold"; amount: number };
+  | { kind: "trialMissed" };
 
 /** «Пробный не пройден» = the client did not show up. After a conducted trial the client is deciding. */
 const NO_SHOW = "stage_trialdone";
@@ -31,14 +31,6 @@ export async function leadProgress(studentId: string, step: Step, authorId?: str
       }
       if (!lead) return null;
 
-      if (step.kind === "sold") {
-        const won = await tx.leadStage.findFirst({ where: { kind: "WON" } });
-        if (!won) return null;
-        if (lead.budget === 0 && step.amount > 0) await tx.lead.update({ where: { id: lead.id }, data: { budget: step.amount } });
-        await logEvent(tx, lead.id, "FIELD", `Оформлена продажа на ${step.amount.toLocaleString("ru-RU")} ₸`, authorId);
-        await moveLead(tx, { leadId: lead.id, stageId: won.id, authorId });
-        return lead.id;
-      }
       await logEvent(tx, lead.id, "FIELD", step.kind === "trialBooked" ? `Записан на пробный урок: ${step.when}` : NOTE[step.kind], authorId);
       const target = await tx.leadStage.findUnique({ where: { id: TARGET[step.kind] } });
       // The stage may have been deleted in the settings; then only the note above is kept.

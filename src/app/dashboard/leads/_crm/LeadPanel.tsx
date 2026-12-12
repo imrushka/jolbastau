@@ -99,8 +99,9 @@ export function LeadPanel({ leadId, onClose, onOpenLead, onGone }: { leadId: str
       setError(null);
       await refetch();
     } catch (e) {
-      setError((e as Error).message);
+      // Refresh first: a successful refresh clears older errors, and this one must stay visible.
       await refetch();
+      setError((e as Error).message);
     }
   }, [refetch]);
 
@@ -266,6 +267,34 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   );
 }
 
+const ORDER_LABEL = { CANCELLED: "Отменён", UNPAID: "Не оплачен", PREPAID: "Предоплата", PAID: "Оплачен полностью" } as const;
+const ORDER_TONE = { CANCELLED: "bg-gray-100 text-gray-600", UNPAID: "bg-red-50 text-red-700", PREPAID: "bg-amber-50 text-amber-800", PAID: "bg-emerald-50 text-emerald-700" } as const;
+const CERT_TEXT = { NONE: null, WAIT_PAYMENT: "ждёт полной оплаты", TO_LAUNCH: "нужно запустить", IN_PROGRESS: "готовится", READY: "пора скачать", RECEIVED: "получен" } as const;
+
+/** What the client is buying on this deal and how much of it is paid. Payments are taken on the order page. */
+function OrderBox({ order }: { order: NonNullable<LeadFullDTO["order"]> }) {
+  const cert = CERT_TEXT[order.cert.status];
+  const urgent = order.cert.status === "TO_LAUNCH" || order.cert.status === "READY";
+  return (
+    <div className="border-b border-gray-100 px-4 py-2.5">
+      <div className="mb-1 flex items-center justify-between gap-2">
+        <p className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">Заказ</p>
+        <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${ORDER_TONE[order.status]}`}>{ORDER_LABEL[order.status]}</span>
+      </div>
+      <p className="text-sm font-medium text-gray-900">{order.packageName ?? "Свой набор"}</p>
+      <p className="text-xs text-gray-500">{order.contents}</p>
+      <p className="mt-1 text-sm">
+        {money(order.amount)}{order.discountPct > 0 && <span className="text-gray-500"> (скидка {order.discountPct}%)</span>}
+        {order.status === "PREPAID" && <> · внесено {money(order.paid)} · <span className="font-semibold text-red-700">долг {money(order.due)}</span></>}
+      </p>
+      {cert && <p className={`mt-0.5 text-xs ${urgent ? "font-semibold text-red-700" : "text-gray-500"}`}>Сертификат: {cert}{order.cert.status === "IN_PROGRESS" && `, ещё ${order.cert.daysLeft} дн.`}</p>}
+      <a href={`/dashboard/sales/${order.id}`} className="mt-1.5 inline-flex rounded-lg bg-gray-900 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-gray-800">
+        {order.status === "UNPAID" || order.status === "PREPAID" ? "Принять оплату / открыть заказ" : "Открыть заказ"}
+      </a>
+    </div>
+  );
+}
+
 function Info({ data, meta, patch, act, onOpenLead, onClose, onGone, error }: {
   data: LeadFullDTO; meta: Meta; patch: (b: Record<string, unknown>) => Promise<void>; act: (fn: () => Promise<unknown>) => Promise<void>;
   onOpenLead: (id: string) => void; onClose?: () => void; onGone?: () => void; error: string | null;
@@ -397,7 +426,9 @@ function Info({ data, meta, patch, act, onOpenLead, onClose, onGone, error }: {
         </Row>
         <div className="mt-1.5 flex flex-wrap gap-1.5">
           <a href={lms("/dashboard/sales?tab=trials")} className="rounded-lg border border-gray-300 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50">Записать на пробный</a>
-          <a href={lms("/dashboard/sales/new")} className="rounded-lg border border-gray-300 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50">Оформить продажу</a>
+          {(!data.order || data.order.status === "CANCELLED") && (
+            <a href={lms(`/dashboard/sales/new?lead=${lead.id}`)} className="rounded-lg border border-gray-300 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50">Оформить продажу</a>
+          )}
           {contact.studentId && (
             <Link href={`/dashboard/students/${contact.studentId}`} className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-xs font-medium text-gray-500 hover:text-gray-900">
               Карточка студента <ExternalLink size={11} />
@@ -405,6 +436,8 @@ function Info({ data, meta, patch, act, onOpenLead, onClose, onGone, error }: {
           )}
         </div>
       </div>
+
+      {data.order && <OrderBox order={data.order} />}
 
       <div className="border-b border-gray-100 px-4 py-2.5">
         <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400">Задачи</p>

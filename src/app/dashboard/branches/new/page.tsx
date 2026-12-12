@@ -13,7 +13,7 @@ export default async function NewBranchPage() {
       <PageHeader title="Новый филиал" />
       <Card className="max-w-2xl">
         <ActionForm action={createBranch}>
-          <BranchFields />
+          <BranchFields admin />
           <div>
             <SubmitButton>Создать</SubmitButton>
           </div>

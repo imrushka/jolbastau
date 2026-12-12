@@ -4,6 +4,7 @@ import { body, route } from "@/lib/crm/api";
 import { emit } from "@/lib/crm/bus";
 import { logEvent, moveLead } from "@/lib/crm/leads";
 import { getLead } from "@/lib/crm/queries";
+import { paidOrderOf, PREPAY_STAGE } from "@/lib/lms/orders";
 
 type P = { id: string };
 
@@ -47,6 +48,14 @@ export const PATCH = route<P>(async (req, viewer, { id }) => {
       const name = String(b.contactName).trim();
       if (!name) throw new UserError("Имя клиента не может быть пустым");
       await tx.contact.update({ where: { id: lead.contactId }, data: { name } });
+    }
+    if (b.stageId !== undefined && b.stageId !== lead.stageId) {
+      // «Предоплата» and «Успешно реализовано» follow the money; a deal with money on it cannot be moved by hand.
+      const target = await tx.leadStage.findUnique({ where: { id: b.stageId } });
+      if (target && (target.id === PREPAY_STAGE || target.kind === "WON")) {
+        throw new UserError(`На этап «${target.name}» сделка переходит сама, когда принята оплата. Нажмите «Оформить продажу» в карточке сделки.`);
+      }
+      if (await paidOrderOf(tx, id)) throw new UserError("По сделке принята оплата — этап меняется сам. Чтобы закрыть сделку, отмените заказ.");
     }
     if (b.stageId !== undefined) await moveLead(tx, { leadId: id, stageId: b.stageId, lossReasonId: b.lossReasonId, authorId: viewer.id });
   });

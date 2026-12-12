@@ -11,7 +11,7 @@ export default async function NewGroupPage() {
   const viewer = await requireSection("groups");
   const scope = branchFilter(viewer);
   const [branches, rooms, teachers] = await Promise.all([
-    prisma.branch.findMany({ where: scope.branchId ? { id: scope.branchId } : {}, orderBy: { name: "asc" } }),
+    prisma.branch.findMany({ where: { online: false, ...(scope.branchId ? { id: scope.branchId } : {}) }, orderBy: { name: "asc" } }),
     prisma.room.findMany({ where: scope, include: { branch: true }, orderBy: { name: "asc" } }),
     prisma.teacher.findMany({ where: { active: true, canTheory: true }, orderBy: { name: "asc" } }),
   ]);

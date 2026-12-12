@@ -5,7 +5,8 @@ import { refresh } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { assertBranch, requireRole } from "@/lib/lms/access";
 import { syncOverbookedTasks } from "@/lib/lms/tasks";
-import { formAction, int, ints, req, str, time, UserError } from "./util";
+import { defaultPrices } from "@/lib/lms/pricing";
+import { bool, formAction, int, ints, req, str, time, UserError } from "./util";
 
 function priority(fd: FormData): number | null {
   const raw = str(fd, "trialPriority");
@@ -24,9 +25,20 @@ function branchData(fd: FormData) {
   return { name: req(fd, "name", "Название"), address: req(fd, "address", "Адрес"), opensAt, closesAt, workDays };
 }
 
+/** Discount cap and certificate term: the administrator's settings. */
+function saleSettings(fd: FormData) {
+  const maxDiscountPct = int(fd, "maxDiscountPct", { label: "Максимальная скидка" });
+  if (maxDiscountPct > 100) throw new UserError("Максимальная скидка — от 0 до 100%");
+  return { maxDiscountPct, certDays: int(fd, "certDays", { min: 1, label: "Срок сертификата" }) };
+}
+
 export const createBranch = formAction(async (fd) => {
-  await requireRole("ADMIN");
-  const b = await prisma.branch.create({ data: branchData(fd) });
+  const viewer = await requireRole("ADMIN");
+  const online = bool(fd, "online");
+  // A new branch starts with the current poster prices; the administrator edits them on the branch page.
+  const b = await prisma.branch.create({
+    data: { ...branchData(fd), ...saleSettings(fd), online, priceLists: { create: { data: defaultPrices(online) as object, note: "Стартовый прайс", authorId: viewer.id } } },
+  });
   redirect(`/dashboard/branches/${b.id}`);
 });
 
@@ -34,7 +46,7 @@ export const updateBranch = formAction(async (fd) => {
   const viewer = await requireRole("ADMIN", "BRANCH_MANAGER");
   const id = req(fd, "id", "id");
   assertBranch(viewer, id);
-  await prisma.branch.update({ where: { id }, data: branchData(fd) });
+  await prisma.branch.update({ where: { id }, data: { ...branchData(fd), ...(viewer.role === "ADMIN" ? saleSettings(fd) : {}) } });
   refresh();
   return { message: "Сохранено" };
 });
@@ -47,6 +59,7 @@ export const deleteBranch = formAction(async (fd) => {
     prisma.lesson.count({ where: { branchId: id } }),
   ]);
   if (groups || lessons) throw new UserError("В филиале есть группы или занятия — сначала удалите их");
+  if (await prisma.sale.count({ where: { branchId: id } })) throw new UserError("В филиале есть продажи — удалить его нельзя");
   await prisma.branch.delete({ where: { id } });
   redirect("/dashboard/branches");
 });
@@ -55,6 +68,7 @@ export const createRoom = formAction(async (fd) => {
   const viewer = await requireRole("ADMIN", "BRANCH_MANAGER");
   const branchId = req(fd, "branchId", "Филиал");
   assertBranch(viewer, branchId);
+  if ((await prisma.branch.findUniqueOrThrow({ where: { id: branchId } })).online) throw new UserError("У онлайн-филиала нет аудиторий");
   await prisma.room.create({
     data: { branchId, name: req(fd, "name", "Название"), capacity: int(fd, "capacity", { min: 1, label: "Вместимость" }), trialPriority: priority(fd) },
   });

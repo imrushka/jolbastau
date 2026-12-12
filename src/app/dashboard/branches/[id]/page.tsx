@@ -5,7 +5,11 @@ import { canManageBranch, requireSection } from "@/lib/lms/access";
 import { createRoom, deleteBranch, deleteRoom, updateBranch, updateRoom } from "../../_actions/branches";
 import { ActionForm, ConfirmButton, SubmitButton } from "../../_ui/form";
 import { Badge, Card, inputCls, LinkButton, PageHeader } from "../../_ui/ui";
+import { savePriceList } from "../../_actions/orders";
+import { defaultPrices, parsePrices, type PriceData } from "@/lib/lms/pricing";
+import { fmtDateTime, fmtMoney } from "@/lib/lms/time";
 import { BranchFields } from "../fields";
+import { PriceEditor } from "../price-editor";
 
 export default async function BranchPage({ params }: PageProps<"/dashboard/branches/[id]">) {
   const { id } = await params;
@@ -18,23 +22,25 @@ export default async function BranchPage({ params }: PageProps<"/dashboard/branc
       rooms: { orderBy: [{ trialPriority: { sort: "asc", nulls: "last" } }, { name: "asc" }], include: { _count: { select: { groups: true } } } },
       groups: { orderBy: { firstLessonAt: "desc" }, include: { teacher: true, room: true, _count: { select: { memberships: { where: { leftAt: null } } } } } },
       managers: { select: { name: true, email: true } },
+      priceLists: { orderBy: { createdAt: "desc" }, include: { author: { select: { name: true } }, _count: { select: { sales: true } } } },
     },
   });
   if (!branch) notFound();
+  const versions = branch.priceLists.map((v) => ({ ...v, prices: parsePrices(v.data) }));
 
   return (
     <>
       <PageHeader
         title={branch.name}
-        subtitle={branch.address}
-        actions={<LinkButton href={`/dashboard/schedule?branch=${branch.id}`} variant="secondary">Расписание филиала</LinkButton>}
+        subtitle={branch.online ? `${branch.address} · онлайн-филиал` : branch.address}
+        actions={branch.online ? undefined : <LinkButton href={`/dashboard/schedule?branch=${branch.id}`} variant="secondary">Расписание филиала</LinkButton>}
       />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card title="Данные филиала">
           <ActionForm action={updateBranch}>
             <input type="hidden" name="id" value={branch.id} />
-            <BranchFields b={branch} />
+            <BranchFields b={branch} admin={viewer.role === "ADMIN"} />
             <div>
               <SubmitButton>Сохранить</SubmitButton>
             </div>
@@ -52,7 +58,7 @@ export default async function BranchPage({ params }: PageProps<"/dashboard/branc
           )}
         </Card>
 
-        <div className="flex flex-col gap-6">
+        {!branch.online && <div className="flex flex-col gap-6">
           <Card title="Аудитории">
             <p className="mb-4 text-sm text-gray-500">
               Вместимость — сколько студентов помещается (преподаватель не считается). «Пробные» — приоритет аудитории для пробных занятий:
@@ -120,8 +126,53 @@ export default async function BranchPage({ params }: PageProps<"/dashboard/branc
               </ul>
             )}
           </Card>
-        </div>
+        </div>}
+      </div>
+
+      <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
+        <Card title={versions[0] ? `Прайс · действует с ${fmtDateTime(versions[0].createdAt)}` : "Прайс"}>
+          {viewer.role === "ADMIN" ? (
+            <ActionForm action={savePriceList}>
+              <input type="hidden" name="branchId" value={branch.id} />
+              <PriceEditor key={versions[0]?.id ?? "new"} initial={versions[0]?.prices ?? defaultPrices(branch.online)} online={branch.online} maxDiscountPct={branch.maxDiscountPct} />
+              {!versions[0] && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">У филиала ещё нет прайса — продавать в нём нельзя. Ниже подставлены цены с последних плакатов: проверьте и сохраните.</p>}
+              <div><SubmitButton>Сохранить как новую версию</SubmitButton></div>
+              <p className="text-xs text-gray-500">Старые версии не меняются. Заказы, по которым уже принята оплата, остаются на своих ценах.</p>
+            </ActionForm>
+          ) : versions[0] ? <PriceTable p={versions[0].prices} /> : <p className="text-sm text-gray-400">Прайс ещё не заполнен</p>}
+        </Card>
+
+        <Card title={`История прайса · версий: ${versions.length}`}>
+          {versions.length === 0 && <p className="text-sm text-gray-400">Версий пока нет</p>}
+          <ul className="flex flex-col gap-2">
+            {versions.map((v, i) => (
+              <li key={v.id}>
+                <details className="rounded-xl border border-gray-200 px-3 py-2 text-sm">
+                  <summary className="cursor-pointer">
+                    <span className="font-medium">{fmtDateTime(v.createdAt)}</span>{i === 0 && <Badge tone="green">действует</Badge>}
+                    <span className="block text-xs text-gray-500">{v.author?.name ?? "—"}{v.note && ` · ${v.note}`} · заказов по этой версии: {v._count.sales}</span>
+                  </summary>
+                  <div className="mt-2 border-t border-gray-100 pt-2"><PriceTable p={v.prices} /></div>
+                </details>
+              </li>
+            ))}
+          </ul>
+        </Card>
       </div>
     </>
+  );
+}
+
+function PriceTable({ p }: { p: PriceData }) {
+  const rows: [string, string][] = [
+    ...p.packages.map((x): [string, string] => [`${x.name} (${[x.theory && "теория", x.autodromHours > 0 && `${x.autodromHours} ч`, x.pdd && "ПДД", x.med073 && "073у"].filter(Boolean).join(", ")})`, fmtMoney(x.price)]),
+    ["Теория отдельно", fmtMoney(p.theory)], ["Тесты ПДД", fmtMoney(p.pdd)], ["Справка 073у", fmtMoney(p.med073)],
+    ["Час автодрома", fmtMoney(p.autodromHour)], ["Час по городу", fmtMoney(p.cityHour)], ["Час на своей машине", fmtMoney(p.ownCarHour)],
+    ["Скидка «сегодня»", `${p.todayDiscountPct}%`],
+  ];
+  return (
+    <dl className="text-xs">
+      {rows.map(([k, v]) => <div key={k} className="flex justify-between gap-3 py-0.5"><dt className="text-gray-600">{k}</dt><dd className="whitespace-nowrap font-medium">{v}</dd></div>)}
+    </dl>
   );
 }

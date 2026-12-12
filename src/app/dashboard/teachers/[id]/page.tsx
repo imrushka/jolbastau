@@ -40,7 +40,7 @@ export default async function TeacherPage({ params, searchParams }: PageProps<"/
       include: { group: true, attendances: { include: { student: true } } },
       orderBy: { startsAt: "asc" },
     }),
-    prisma.branch.findMany({ where: branchFilter(viewer).branchId ? { id: viewer.branchId! } : {}, orderBy: { name: "asc" } }),
+    prisma.branch.findMany({ where: { online: false, ...(branchFilter(viewer).branchId ? { id: viewer.branchId! } : {}) }, orderBy: { name: "asc" } }),
   ]);
   const w = (await workload(month.from, month.to, [teacher.id])).get(teacher.id) ?? { minutes: 0, lessons: 0, pay: 0 };
   const isAdmin = viewer.role === "ADMIN";

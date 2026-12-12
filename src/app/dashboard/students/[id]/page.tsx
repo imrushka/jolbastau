@@ -3,10 +3,11 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { branchFilter, canManageBranch, requireSection } from "@/lib/lms/access";
 import { computeBalance, type KindBalance } from "@/lib/lms/balance";
+import { CERT_LABEL, certState, contentsText, ORDER_STATUS_LABEL, orderState } from "@/lib/lms/pricing";
 import { addDays, fmtDate, fmtDateTime, fmtMoney, fmtRange, todayLocal } from "@/lib/lms/time";
 import { addStudentToGroup, removeStudentFromGroup } from "../../_actions/groups";
 import { createDrivingLesson } from "../../_actions/lessons";
-import { createRefund, deleteSale, deleteStudent, updateStudent } from "../../_actions/students";
+import { createRefund, deleteStudent, updateStudent } from "../../_actions/students";
 import { ActionForm, ConfirmButton, SubmitButton } from "../../_ui/form";
 import { DateTimeFields, SelectField } from "../../_ui/pickers";
 import { ATTENDANCE_LABEL, Badge, Card, Field, inputCls, LESSON_TYPE_LABEL, LESSON_TYPE_TONE, LinkButton, PageHeader } from "../../_ui/ui";
@@ -20,7 +21,7 @@ export default async function StudentPage({ params }: PageProps<"/dashboard/stud
     where: { id },
     include: {
       memberships: { include: { group: { include: { branch: true, teacher: true } } }, orderBy: { joinedAt: "desc" } },
-      sales: { include: { manager: { select: { name: true } }, branch: true }, orderBy: { createdAt: "desc" } },
+      sales: { include: { manager: { select: { name: true } }, branch: true, payments: true }, orderBy: { createdAt: "desc" } },
       refunds: { include: { author: { select: { name: true } } }, orderBy: { createdAt: "desc" } },
       attendances: {
         include: { lesson: { include: { teacher: true, group: true, branch: true } } },
@@ -30,7 +31,11 @@ export default async function StudentPage({ params }: PageProps<"/dashboard/stud
   });
   if (!student) notFound();
 
-  const balance = computeBalance(student);
+  const balance = computeBalance({ ...student, sales: student.sales.filter((s) => !s.cancelledAt) });
+  const orders = student.sales.map((s) => ({ s, st: orderState(s) }));
+  const active = orders.filter((o) => o.st.status !== "CANCELLED");
+  const sum = (f: (s: (typeof orders)[number]["s"]) => number) => active.reduce((n, o) => n + f(o.s), 0);
+  const owes = active.reduce((n, o) => n + o.st.due, 0);
   const current = student.memberships.find((m) => !m.leftAt) ?? null;
   const canEnroll = viewer.role === "ADMIN" || viewer.role === "BRANCH_MANAGER";
   const now = new Date();
@@ -45,7 +50,7 @@ export default async function StudentPage({ params }: PageProps<"/dashboard/stud
           orderBy: { name: "asc" },
         }),
         prisma.teacher.findMany({ where: { active: true, canDriving: true }, orderBy: { name: "asc" } }),
-        prisma.branch.findMany({ where: branchFilter(viewer).branchId ? { id: viewer.branchId! } : {}, orderBy: { name: "asc" } }),
+        prisma.branch.findMany({ where: { online: false, ...(branchFilter(viewer).branchId ? { id: viewer.branchId! } : {}) }, orderBy: { name: "asc" } }),
       ])
     : [[], [], []];
 
@@ -57,9 +62,27 @@ export default async function StudentPage({ params }: PageProps<"/dashboard/stud
         actions={<LinkButton href={`/dashboard/sales/new?student=${student.id}`}>Новая продажа</LinkButton>}
       />
 
+      {active.length > 0 && (
+        <div className="mb-4 flex flex-wrap gap-x-6 gap-y-2 rounded-2xl border border-gray-200 bg-white px-5 py-4 text-sm">
+          {([
+            ["Теория", active.some((o) => o.s.theoryFormat === "OFFLINE") ? "очно" : active.some((o) => o.s.theoryFormat === "ONLINE") ? "онлайн" : "нет"],
+            ["Автодром", `${sum((s) => s.drivingClasses)} ч`],
+            ["Город", `${sum((s) => s.cityHours)} ч`],
+            ["Своя машина", `${sum((s) => s.ownCarHours)} ч`],
+            ["Коробка", active.find((o) => o.s.transmission)?.s.transmission === "MANUAL" ? "механика" : active.find((o) => o.s.transmission) ? "автомат" : "—"],
+            ["Инструктор", { ANY: "любой", FEMALE: "женщина", MALE: "мужчина" }[active.find((o) => o.s.instructorPref !== "ANY")?.s.instructorPref ?? "ANY"]],
+            ["Тесты ПДД", active.some((o) => o.s.pddSubscription) ? "да" : "нет"],
+            ["Справка 073у", active.some((o) => o.s.spravka) ? "да" : "нет"],
+          ] as const).map(([label, value]) => (
+            <div key={label}><p className="text-xs text-gray-500">{label}</p><p className="font-semibold">{value}</p></div>
+          ))}
+          <div className="ml-auto text-right"><p className="text-xs text-gray-500">Долг</p><p className={`font-semibold ${owes > 0 ? "text-red-700" : "text-emerald-700"}`}>{owes > 0 ? fmtMoney(owes) : "нет"}</p></div>
+        </div>
+      )}
+
       <div className="mb-6 grid gap-4 md:grid-cols-2">
-        <BalanceCard title="Теория" b={balance.theory} />
-        <BalanceCard title="Вождение" b={balance.driving} />
+        <BalanceCard title="Теория (занятия в группе)" b={balance.theory} />
+        <BalanceCard title="Автодром с инструктором (часы)" b={balance.driving} />
       </div>
 
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_420px]">
@@ -122,35 +145,35 @@ export default async function StudentPage({ params }: PageProps<"/dashboard/stud
             <LessonList items={[...upcoming, ...past]} now={now} />
           </Card>
 
-          <Card title="Продажи">
-            {student.sales.length === 0 ? (
+          <Card title="Заказы и оплаты">
+            {orders.length === 0 ? (
               <p className="text-sm text-gray-400">Покупок пока нет</p>
             ) : (
               <ul className="divide-y divide-gray-100 text-sm">
-                {student.sales.map((s) => (
-                  <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
-                    <div>
-                      <p className="font-medium">{fmtMoney(s.amount)}</p>
-                      <p className="text-gray-500">
-                        {[
-                          s.theoryClasses && `теория ×${s.theoryClasses}`,
-                          s.drivingClasses && `вождение ×${s.drivingClasses}`,
-                          s.spravka && "справка 073У",
-                          s.pddSubscription && "подписка ПДД",
-                        ].filter(Boolean).join(", ")}
-                      </p>
-                      <p className="text-xs text-gray-400">
-                        {fmtDateTime(s.createdAt)} · {s.manager?.name ?? "—"}{s.branch && ` · ${s.branch.name}`}{s.note && ` · ${s.note}`}
-                      </p>
-                    </div>
-                    {viewer.role === "ADMIN" && (
-                      <ActionForm action={deleteSale}>
-                        <input type="hidden" name="id" value={s.id} />
-                        <ConfirmButton>Удалить</ConfirmButton>
-                      </ActionForm>
-                    )}
-                  </li>
-                ))}
+                {orders.map(({ s, st }) => {
+                  const cert = certState(s, st.status, s.branch?.certDays ?? 75);
+                  return (
+                    <li key={s.id} className={`flex flex-wrap items-start justify-between gap-3 py-2.5 ${st.status === "CANCELLED" ? "text-gray-400" : ""}`}>
+                      <div className="min-w-0">
+                        <p className="font-medium">{contentsText(s) || "—"}</p>
+                        <p className="text-gray-500">
+                          {s.packageName ? `Пакет «${s.packageName}» · ` : ""}{fmtMoney(s.amount)}{s.discountPct > 0 && ` (скидка ${s.discountPct}%)`}
+                          {st.status === "PREPAID" && <> · внесено {fmtMoney(st.paid)}, <span className="font-medium text-red-700">должен {fmtMoney(st.due)}</span></>}
+                        </p>
+                        <p className="text-xs text-gray-400">
+                          {fmtDateTime(s.createdAt)} · {s.manager?.name ?? "—"}{s.branch && ` · ${s.branch.name}`}
+                          {cert.status !== "NONE" && ` · сертификат: ${CERT_LABEL[cert.status].toLowerCase()}${cert.status === "IN_PROGRESS" ? `, ещё ${cert.daysLeft} дн.` : ""}`}
+                          {s.spravka && ` · справка ${s.spravkaIssuedAt ? "выдана" : "не выдана"}`}
+                          {s.pddSubscription && ` · тесты ПДД ${s.pddOpenedAt ? "открыты" : "не открыты"}`}
+                        </p>
+                      </div>
+                      <span className="flex shrink-0 items-center gap-2">
+                        <Badge tone={st.status === "PAID" ? "green" : st.status === "PREPAID" ? "amber" : st.status === "UNPAID" ? "red" : "gray"}>{ORDER_STATUS_LABEL[st.status]}</Badge>
+                        <Link href={`/dashboard/sales/${s.id}`} className="text-xs font-medium underline hover:text-gray-900">Открыть</Link>
+                      </span>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </Card>

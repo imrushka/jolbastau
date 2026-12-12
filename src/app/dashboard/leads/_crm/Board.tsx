@@ -89,7 +89,10 @@ export function Board() {
     try {
       await api(`/api/crm/leads/${lead.id}`, { method: "PATCH", body: { stageId, lossReasonId } });
     } catch (e) {
+      // Put the card back first, then say why: reloading clears older errors.
+      await load();
       setError((e as Error).message);
+      return;
     }
     void load();
   }, [load]);

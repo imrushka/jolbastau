@@ -16,7 +16,7 @@ export default async function NewDrivingLessonPage() {
   const [students, teachers, branches] = await Promise.all([
     prisma.student.findMany({ where: { sales: { some: { drivingClasses: { gt: 0 } } } }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
     prisma.teacher.findMany({ where: { active: true, canDriving: true }, orderBy: { name: "asc" } }),
-    prisma.branch.findMany({ where: scope.branchId ? { id: scope.branchId } : {}, orderBy: { name: "asc" } }),
+    prisma.branch.findMany({ where: { online: false, ...(scope.branchId ? { id: scope.branchId } : {}) }, orderBy: { name: "asc" } }),
   ]);
   const balances = await getBalances(students.map((s) => s.id));
   const options = students

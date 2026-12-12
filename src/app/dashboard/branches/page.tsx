@@ -17,7 +17,7 @@ export default async function BranchesPage() {
     <>
       <PageHeader
         title="Филиалы"
-        subtitle="Адреса, часы работы и аудитории"
+        subtitle="Адреса, часы работы, аудитории и прайс"
         actions={viewer.role === "ADMIN" && <LinkButton href="/dashboard/branches/new">Добавить филиал</LinkButton>}
       />
       <Table head={["Филиал", "Адрес", "Часы работы", "Аудитории", "Групп"]} empty="Филиалов пока нет">
@@ -27,6 +27,7 @@ export default async function BranchesPage() {
               <Link href={`/dashboard/branches/${b.id}`} className="font-medium text-gray-900 hover:underline">
                 {b.name}
               </Link>
+              {b.online && <span className="ml-2 rounded-full bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-700">онлайн</span>}
             </Td>
             <Td className="text-gray-600">{b.address}</Td>
             <Td className="text-gray-600">

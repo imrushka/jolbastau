@@ -34,10 +34,11 @@ export default async function DashboardHome() {
       include: { teacher: true, attendances: { include: { student: true } } },
       orderBy: { startsAt: "asc" },
     }),
-    prisma.sale.aggregate({ where: { ...salesScope, createdAt: { gte: month.from, lt: month.to } }, _sum: { amount: true }, _count: true }),
+    // Money actually received this month: payments and prepayments, minus refunds.
+    prisma.payment.aggregate({ where: { cancelledAt: null, createdAt: { gte: month.from, lt: month.to }, sale: salesScope }, _sum: { amount: true }, _count: true }),
     // Students who bought theory but are not in any group right now.
     prisma.student.findMany({
-      where: { sales: { some: { theoryClasses: { gt: 0 } } }, memberships: { none: { leftAt: null } } },
+      where: { sales: { some: { theoryClasses: { gt: 0 }, cancelledAt: null } }, memberships: { none: { leftAt: null } } },
       select: { id: true, name: true, phone: true },
       take: 50,
     }),
@@ -92,7 +93,7 @@ export default async function DashboardHome() {
         <Stat
           label={viewer.role === "SALES" ? `Мои продажи · ${month.label}` : `Выручка · ${month.label}`}
           value={fmtMoney(monthSales._sum.amount ?? 0)}
-          hint={`${monthSales._count} продаж`}
+          hint={`${monthSales._count} платежей`}
         />
       </div>
 

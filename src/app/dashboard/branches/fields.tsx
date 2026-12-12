@@ -1,7 +1,7 @@
 import { WEEKDAY_SHORT } from "@/lib/lms/time";
 import { Field, inputCls } from "../_ui/ui";
 
-export function BranchFields({ b }: { b?: { name: string; address: string; opensAt: string; closesAt: string; workDays: number[] } }) {
+export function BranchFields({ b, admin = false }: { b?: { name: string; address: string; opensAt: string; closesAt: string; workDays: number[]; online: boolean; maxDiscountPct: number; certDays: number }; admin?: boolean }) {
   const days = b?.workDays ?? [1, 2, 3, 4, 5, 6];
   return (
     <>
@@ -20,6 +20,22 @@ export function BranchFields({ b }: { b?: { name: string; address: string; opens
         </Field>
       </div>
       <WeekdayPicker name="workDays" label="Рабочие дни" selected={days} />
+      {!b && (
+        <label className="flex items-start gap-2 text-sm">
+          <input type="checkbox" name="online" className="mt-0.5 h-4 w-4 accent-gray-900" />
+          <span><span className="font-medium">Онлайн-филиал</span><span className="block text-gray-500">Теория проходит онлайн: у филиала есть студенты, продажи и свой прайс, но нет аудиторий, групп и расписания. Потом это не меняется.</span></span>
+        </label>
+      )}
+      {admin && (
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Максимальная скидка менеджера, %" hint="больше этого в заказ не ввести">
+            <input type="number" name="maxDiscountPct" min={0} max={100} defaultValue={b?.maxDiscountPct ?? 20} required className={inputCls} />
+          </Field>
+          <Field label="Срок сертификата, дней" hint="от запуска на avtomektep.kz до готовности">
+            <input type="number" name="certDays" min={1} defaultValue={b?.certDays ?? 75} required className={inputCls} />
+          </Field>
+        </div>
+      )}
     </>
   );
 }

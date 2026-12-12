@@ -1,0 +1,191 @@
+// Orders: what a client buys, the payments for it, and how they move the client's deal in the funnel.
+import type { Prisma } from "@/generated/prisma/client";
+import type { PaymentMethod } from "@/generated/prisma/enums";
+import { findOpenLead, lockContact, logEvent, moveLead, startNewDeal } from "@/lib/crm/leads";
+import { normalizePhone } from "@/lib/crm/phone";
+import { UserError } from "./errors";
+import { MIN_PAYMENT, orderState, parsePrices, type PriceData } from "./pricing";
+import { fmtMoney } from "./time";
+
+type Tx = Prisma.TransactionClient;
+type Db = Tx | typeof import("@/lib/prisma").prisma;
+
+export const PREPAY_STAGE = "stage_prepay";
+const DECIDING_STAGE = "stage_deciding";
+const CANCEL_REASON = "reason_prepay_cancel";
+const LAUNCH_TASK = "Запустить сертификат на avtomektep.kz";
+const DOWNLOAD_TASK = "Скачать сертификат с avtomektep.kz";
+
+/** One writer per order at a time: two managers taking the same payment at once cannot both succeed. */
+export function lockSale(tx: Tx, saleId: string) {
+  return tx.$queryRaw`SELECT 1 FROM "Sale" WHERE "id" = ${saleId} FOR UPDATE`;
+}
+
+/** The branch's current prices: its newest version. */
+export async function currentPriceList(db: Db, branchId: string): Promise<{ id: string; data: PriceData; createdAt: Date } | null> {
+  const row = await db.priceList.findFirst({ where: { branchId }, orderBy: { createdAt: "desc" } });
+  return row ? { id: row.id, data: parsePrices(row.data), createdAt: row.createdAt } : null;
+}
+
+/**
+ * Finds the deal an order belongs to, so that every sale shows in the funnel:
+ * the given deal, else the student's open deal, else a new one (a walk-in client gets a contact by phone).
+ * A student without a phone and without a chat has no deal — the order then lives only in the LMS.
+ */
+export async function resolveLead(tx: Tx, o: { studentId: string; leadId?: string | null; authorId: string; saleId?: string }): Promise<string | null> {
+  const student = await tx.student.findUniqueOrThrow({ where: { id: o.studentId }, select: { id: true, name: true, phone: true } });
+  let contact: { id: string; name: string; studentId: string | null } | null = null;
+
+  if (o.leadId) {
+    const lead = await tx.lead.findUnique({ where: { id: o.leadId }, include: { contact: true } });
+    if (lead) {
+      if (lead.contact.studentId && lead.contact.studentId !== student.id) throw new UserError("Эта сделка привязана к другому студенту");
+      contact = lead.contact;
+    }
+  }
+  contact ??= await tx.contact.findUnique({ where: { studentId: student.id } });
+  if (!contact) {
+    const phone = student.phone ? normalizePhone(student.phone) : null;
+    if (!phone) return null;
+    await lockContact(tx, `whatsapp:${phone}`);
+    contact = await tx.contact.findUnique({ where: { chatType_chatId: { chatType: "whatsapp", chatId: phone } } })
+      ?? await tx.contact.create({ data: { name: student.name, phone, chatType: "whatsapp", chatId: phone } });
+  }
+  if (!contact.studentId) await tx.contact.update({ where: { id: contact.id }, data: { studentId: student.id } });
+
+  const lead = await findOpenLead(tx, contact.id) ?? await startNewDeal(tx, contact, { authorId: o.authorId, why: "Сделка создана при оформлении продажи" });
+  const other = await tx.sale.findFirst({ where: { leadId: lead.id, cancelledAt: null, id: o.saleId ? { not: o.saleId } : undefined }, select: { id: true } });
+  if (other) throw new UserError("По открытой сделке этого клиента уже есть заказ — откройте его и измените состав или примите оплату");
+  return lead.id;
+}
+
+/** Puts the deal where the money says: part paid → «Предоплата», paid in full → won, nothing paid → back to deciding. */
+export async function syncLead(tx: Tx, saleId: string, authorId: string | null): Promise<string | null> {
+  const sale = await tx.sale.findUnique({ where: { id: saleId }, include: { payments: true, lead: { include: { stage: true } } } });
+  if (!sale?.lead || sale.cancelledAt) return sale?.leadId ?? null;
+  const lead = sale.lead;
+  const { status } = orderState(sale);
+  if (lead.budget !== sale.amount) await tx.lead.update({ where: { id: lead.id }, data: { budget: sale.amount } });
+
+  let target: string | null = null;
+  if (status === "PAID") target = (await tx.leadStage.findFirst({ where: { kind: "WON" } }))?.id ?? null;
+  else if (status === "PREPAID") target = (await tx.leadStage.findUnique({ where: { id: PREPAY_STAGE } }))?.id ?? null;
+  else if (lead.stageId === PREPAY_STAGE || lead.stage.kind === "WON") {
+    target = ((await tx.leadStage.findUnique({ where: { id: DECIDING_STAGE } })) ?? (await tx.leadStage.findFirst({ where: { kind: "OPEN" }, orderBy: { position: "asc" } })))?.id ?? null;
+  }
+  if (target && target !== lead.stageId) await moveLead(tx, { leadId: lead.id, stageId: target, authorId });
+
+  // Paid in full with theory: the certificate has to be launched — before the group starts for offline, right away for online.
+  if (status === "PAID" && sale.theoryFormat !== "NONE" && !sale.certLaunchedAt) {
+    const has = await tx.leadTask.count({ where: { leadId: lead.id, doneAt: null, text: { startsWith: LAUNCH_TASK } } });
+    if (!has) {
+      const group = sale.theoryFormat === "OFFLINE"
+        ? (await tx.groupMembership.findFirst({ where: { studentId: sale.studentId, leftAt: null }, select: { group: { select: { firstLessonAt: true } } } }))?.group
+        : null;
+      const tomorrow = new Date(Date.now() + 86_400_000);
+      const dueAt = group && group.firstLessonAt > tomorrow ? group.firstLessonAt : tomorrow;
+      await tx.leadTask.create({ data: { leadId: lead.id, text: `${LAUNCH_TASK} — оплачено полностью`, dueAt, assigneeId: lead.responsibleId ?? authorId } });
+    }
+  }
+  return lead.id;
+}
+
+export async function recordPayment(tx: Tx, o: { saleId: string; amount: number; method: PaymentMethod; note?: string | null; authorId: string }) {
+  await lockSale(tx, o.saleId);
+  const sale = await tx.sale.findUnique({ where: { id: o.saleId }, include: { payments: true } });
+  if (!sale) throw new UserError("Заказ не найден");
+  if (sale.cancelledAt) throw new UserError("Заказ отменён — оплату принять нельзя");
+  const { due } = orderState(sale);
+  if (due === 0) throw new UserError("Заказ уже оплачен полностью");
+  if (o.amount > due) throw new UserError(`Сумма больше остатка: осталось оплатить ${fmtMoney(due)}`);
+  if (o.amount < Math.min(MIN_PAYMENT, due)) throw new UserError(`Минимальная оплата — ${fmtMoney(Math.min(MIN_PAYMENT, due))}`);
+  await tx.payment.create({ data: { saleId: sale.id, amount: o.amount, method: o.method, note: o.note ?? null, authorId: o.authorId } });
+  if (sale.leadId) {
+    const left = due - o.amount;
+    await logEvent(tx, sale.leadId, "FIELD", left > 0 ? `Принята предоплата ${fmtMoney(o.amount)}, осталось ${fmtMoney(left)}` : `Принята оплата ${fmtMoney(o.amount)} — заказ оплачен полностью`, o.authorId);
+  }
+  return syncLead(tx, sale.id, o.authorId);
+}
+
+/** A payment entered by mistake: kept in the history, no longer counted. */
+export async function cancelPayment(tx: Tx, paymentId: string, authorId: string) {
+  const found = await tx.payment.findUnique({ where: { id: paymentId }, select: { saleId: true } });
+  if (found) await lockSale(tx, found.saleId);
+  const p = await tx.payment.findUnique({ where: { id: paymentId }, include: { sale: true } });
+  if (!p || p.cancelledAt) throw new UserError("Платёж не найден или уже отменён");
+  if (p.sale.cancelledAt) throw new UserError("Заказ отменён");
+  await tx.payment.update({ where: { id: p.id }, data: { cancelledAt: new Date() } });
+  if (p.sale.leadId) await logEvent(tx, p.sale.leadId, "FIELD", `Платёж ${fmtMoney(p.amount)} отменён как ошибочный`, authorId);
+  return syncLead(tx, p.saleId, authorId);
+}
+
+/**
+ * The client backs out: the order stops counting, the seat in the group is freed,
+ * the refund (if any) is written down and the deal is closed as lost.
+ */
+export async function cancelOrder(tx: Tx, o: { saleId: string; refund: number; reason: string; authorId: string }) {
+  await lockSale(tx, o.saleId);
+  const sale = await tx.sale.findUnique({ where: { id: o.saleId }, include: { payments: true } });
+  if (!sale) throw new UserError("Заказ не найден");
+  if (sale.cancelledAt) throw new UserError("Заказ уже отменён");
+  const { paid } = orderState(sale);
+  if (o.refund > Math.max(0, paid)) throw new UserError(`Вернуть можно не больше внесённого: ${fmtMoney(Math.max(0, paid))}`);
+  const now = new Date();
+  await tx.sale.update({ where: { id: sale.id }, data: { cancelledAt: now, cancelReason: o.reason } });
+  if (o.refund > 0) await tx.payment.create({ data: { saleId: sale.id, amount: -o.refund, method: "OTHER", note: "Возврат при отмене заказа", authorId: o.authorId } });
+
+  // No other order with offline theory left: the student gives up the seat and the future lessons.
+  if (sale.theoryFormat === "OFFLINE" && !(await tx.sale.count({ where: { studentId: sale.studentId, cancelledAt: null, theoryFormat: "OFFLINE" } }))) {
+    const m = await tx.groupMembership.findFirst({ where: { studentId: sale.studentId, leftAt: null } });
+    if (m) {
+      await tx.groupMembership.update({ where: { id: m.id }, data: { leftAt: now } });
+      await tx.attendance.deleteMany({ where: { studentId: sale.studentId, lesson: { groupId: m.groupId, startsAt: { gt: now } } } });
+    }
+  }
+  if (!sale.leadId) return null;
+  await tx.leadTask.updateMany({ where: { leadId: sale.leadId, doneAt: null, OR: [{ text: { startsWith: LAUNCH_TASK } }, { text: { startsWith: DOWNLOAD_TASK } }] }, data: { doneAt: now, result: "Заказ отменён" } });
+  await logEvent(tx, sale.leadId, "FIELD", `Заказ отменён: ${o.reason}. Внесено ${fmtMoney(paid)}, возвращено ${fmtMoney(o.refund)}`, o.authorId);
+  const lead = await tx.lead.findUnique({ where: { id: sale.leadId }, include: { stage: true } });
+  const lost = await tx.leadStage.findFirst({ where: { kind: "LOST" } });
+  const reason = (await tx.lossReason.findUnique({ where: { id: CANCEL_REASON } })) ?? (await tx.lossReason.findFirst({ where: { archived: false }, orderBy: { position: "asc" } }));
+  if (lead && lost && reason && lead.stage.kind !== "LOST") await moveLead(tx, { leadId: lead.id, stageId: lost.id, lossReasonId: reason.id, authorId: o.authorId });
+  return sale.leadId;
+}
+
+/** The manager has started (and paid for) the certificate at avtomektep.kz: the countdown begins now. */
+export async function launchCert(tx: Tx, saleId: string, authorId: string) {
+  await lockSale(tx, saleId);
+  const sale = await tx.sale.findUnique({ where: { id: saleId }, include: { payments: true, branch: { select: { certDays: true } }, lead: { select: { id: true, responsibleId: true } } } });
+  if (!sale || sale.cancelledAt) throw new UserError("Заказ не найден или отменён");
+  if (sale.theoryFormat === "NONE") throw new UserError("В заказе нет теории — сертификат не нужен");
+  if (sale.certLaunchedAt) throw new UserError("Сертификат уже запущен");
+  if (orderState(sale).status !== "PAID") throw new UserError("Сертификат запускают только после полной оплаты");
+  const now = new Date();
+  const days = sale.branch?.certDays ?? 75;
+  await tx.sale.update({ where: { id: sale.id }, data: { certLaunchedAt: now } });
+  if (!sale.lead) return null;
+  await tx.leadTask.updateMany({ where: { leadId: sale.lead.id, doneAt: null, text: { startsWith: LAUNCH_TASK } }, data: { doneAt: now, result: "Запущен" } });
+  await tx.leadTask.create({ data: { leadId: sale.lead.id, text: DOWNLOAD_TASK, dueAt: new Date(now.getTime() + days * 86_400_000), assigneeId: sale.lead.responsibleId ?? authorId } });
+  await logEvent(tx, sale.lead.id, "FIELD", `Сертификат запущен на avtomektep.kz, будет готов через ${days} дн.`, authorId);
+  return sale.lead.id;
+}
+
+export async function receiveCert(tx: Tx, saleId: string, authorId: string) {
+  await lockSale(tx, saleId);
+  const sale = await tx.sale.findUnique({ where: { id: saleId } });
+  if (!sale || sale.cancelledAt) throw new UserError("Заказ не найден или отменён");
+  if (!sale.certLaunchedAt) throw new UserError("Сначала запустите сертификат");
+  if (sale.certReceivedAt) throw new UserError("Сертификат уже отмечен полученным");
+  const now = new Date();
+  await tx.sale.update({ where: { id: sale.id }, data: { certReceivedAt: now } });
+  if (!sale.leadId) return null;
+  await tx.leadTask.updateMany({ where: { leadId: sale.leadId, doneAt: null, text: { startsWith: DOWNLOAD_TASK } }, data: { doneAt: now, result: "Получен" } });
+  await logEvent(tx, sale.leadId, "FIELD", "Сертификат автошколы получен", authorId);
+  return sale.leadId;
+}
+
+/** Does the deal have an order with money on it? Then its stage is set by the payments, not by hand. */
+export async function paidOrderOf(tx: Tx, leadId: string) {
+  const sales = await tx.sale.findMany({ where: { leadId, cancelledAt: null }, include: { payments: true } });
+  return sales.find((s) => orderState(s).paid > 0) ?? null;
+}

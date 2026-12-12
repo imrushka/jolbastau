@@ -64,6 +64,12 @@ export interface LeadFullDTO {
   tasks: LeadTaskDTO[];
   messages: MessageDTO[];
   hasMoreMessages: boolean;
+  /** The order made on this deal (latest one that is not cancelled, else the latest cancelled). */
+  order: {
+    id: string; packageName: string | null; contents: string; amount: number; paid: number; due: number;
+    status: "CANCELLED" | "UNPAID" | "PREPAID" | "PAID"; discountPct: number;
+    cert: { status: "NONE" | "WAIT_PAYMENT" | "TO_LAUNCH" | "IN_PROGRESS" | "READY" | "RECEIVED"; daysLeft: number | null };
+  } | null;
   /** The same client's other deals. */
   otherLeads: { id: string; number: number; name: string; stageName: string; closed: boolean }[];
   /** This deal is closed and the client has no open one: «Новая сделка» is offered. */

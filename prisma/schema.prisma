@@ -36,6 +36,8 @@ model User {
   teacher Teacher?
   student Student?
   sales   Sale[]   @relation("SaleManager")
+  payments   Payment[]   @relation("PaymentAuthor")
+  priceLists PriceList[] @relation("PriceListAuthor")
   refunds Refund[] @relation("RefundAuthor")
   cards   Lesson[] @relation("CardSubmitter")
   tasks   Task[]   @relation("TaskAuthor")
@@ -92,6 +94,14 @@ model Branch {
   /// ISO weekdays the branch works: 1 = Monday … 7 = Sunday.
   workDays Int[]  @default([1, 2, 3, 4, 5, 6])
 
+  /// Online branch: students, sales and a price list, but no rooms, groups or schedule.
+  online         Boolean @default(false)
+  /// Highest discount a manager may give on an order, in percent.
+  maxDiscountPct Int     @default(20)
+  /// Days from launching the certificate at avtomektep.kz until it can be downloaded.
+  certDays       Int     @default(75)
+
+  priceLists PriceList[]
   rooms    Room[]
   groups   Group[]
   lessons  Lesson[]
@@ -291,6 +301,41 @@ model Attendance {
 
 // ─── Sales ──────────────────────────────────────────────────────────────────
 
+/// One version of a branch's prices. Never edited: a change makes a new version, the latest one is current.
+model PriceList {
+  id       String  @id @default(cuid())
+  branchId String
+  branch   Branch  @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  /// PriceData from src/lib/lms/pricing.ts.
+  data     Json
+  note     String?
+  authorId String?
+  author   User?   @relation("PriceListAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+  sales    Sale[]
+
+  createdAt DateTime @default(now())
+
+  @@index([branchId, createdAt(sort: Desc)])
+}
+
+enum TheoryFormat {
+  NONE
+  OFFLINE
+  ONLINE
+}
+
+enum Transmission {
+  AUTO
+  MANUAL
+}
+
+enum InstructorPref {
+  ANY
+  FEMALE
+  MALE
+}
+
+/// An order: what the client buys and for how much. Money received is in `payments`.
 model Sale {
   id         String  @id @default(cuid())
   studentId  String
@@ -299,17 +344,78 @@ model Sale {
   manager    User?   @relation("SaleManager", fields: [managerId], references: [id], onDelete: SetNull)
   branchId   String?
   branch     Branch? @relation(fields: [branchId], references: [id], onDelete: SetNull)
+  /// The deal this order belongs to; its stage follows the payments.
+  leadId     String?
+  lead       Lead?   @relation(fields: [leadId], references: [id], onDelete: SetNull)
 
+  /// The price version the order was priced with; fixed from then on.
+  priceListId String?
+  priceList   PriceList? @relation(fields: [priceListId], references: [id], onDelete: SetNull)
+  packageId   String?
+  packageName String?
+
+  theoryFormat    TheoryFormat @default(NONE)
   theoryClasses   Int     @default(0)
+  /// Autodrom hours with an instructor.
   drivingClasses  Int     @default(0)
+  cityHours       Int     @default(0)
+  /// Autodrom hours on the client's own car, without an instructor.
+  ownCarHours     Int     @default(0)
+  transmission    Transmission?
+  instructorPref  InstructorPref @default(ANY)
   /// Medical certificate 073У.
   spravka         Boolean @default(false)
   pddSubscription Boolean @default(false)
-  /// Total paid, in tenge.
+
+  /// Price before the discount, in tenge.
+  listPrice      Int     @default(0)
+  discountPct    Int     @default(0)
+  discountReason String?
+  /// Order total after the discount, in tenge. What is actually paid is the sum of `payments`.
   amount          Int
   note            String?
 
+  spravkaIssuedAt DateTime?
+  pddOpenedAt     DateTime?
+  certLaunchedAt  DateTime?
+  certReceivedAt  DateTime?
+
+  cancelledAt  DateTime?
+  cancelReason String?
+
+  payments Payment[]
+
   createdAt DateTime @default(now())
+
+  @@index([leadId])
+  @@index([studentId])
+}
+
+enum PaymentMethod {
+  KASPI
+  KASPI_RED
+  CASH
+  CARD
+  OTHER
+}
+
+/// Money received for an order. A negative amount is a refund. Never deleted, only cancelled.
+model Payment {
+  id       String        @id @default(cuid())
+  saleId   String
+  sale     Sale          @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  amount   Int
+  method   PaymentMethod @default(KASPI)
+  note     String?
+  authorId String?
+  author   User?         @relation("PaymentAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+
+  cancelledAt DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@index([saleId])
+  @@index([createdAt])
 }
 
 /// Return of unused classes.
@@ -457,6 +563,7 @@ model Lead {
 
   events LeadEvent[]
   tasks  LeadTask[]
+  sales  Sale[]
 
   @@index([stageId, activityAt(sort: Desc)])
   @@index([contactId])

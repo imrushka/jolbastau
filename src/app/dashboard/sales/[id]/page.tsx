@@ -1,0 +1,179 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { prisma } from "@/lib/prisma";
+import { canSee, requireSection } from "@/lib/lms/access";
+import { CERT_LABEL, certState, contentsText, ORDER_STATUS_LABEL, orderState, parsePrices, PAY_METHODS } from "@/lib/lms/pricing";
+import { sellableBranches } from "@/lib/lms/order-view";
+import { fmtDate, fmtDateTime, fmtMoney } from "@/lib/lms/time";
+import { addPayment, cancelSale, markOrder, undoPayment, updateOrder } from "../../_actions/orders";
+import { ActionForm, ConfirmButton, SubmitButton } from "../../_ui/form";
+import { Badge, Card, Field, inputCls, PageHeader } from "../../_ui/ui";
+import { OrderFields } from "../order-fields";
+
+const STATUS_TONE = { CANCELLED: "gray", UNPAID: "red", PREPAID: "amber", PAID: "green" } as const;
+const METHOD = Object.fromEntries(PAY_METHODS) as Record<string, string>;
+
+export default async function OrderPage({ params }: PageProps<"/dashboard/sales/[id]">) {
+  const { id } = await params;
+  const viewer = await requireSection("sales");
+  const sale = await prisma.sale.findUnique({
+    where: { id },
+    include: {
+      student: { include: { memberships: { where: { leftAt: null }, include: { group: true } } } },
+      branch: true, priceList: true, manager: { select: { name: true } },
+      lead: { select: { id: true, number: true, stage: { select: { name: true } } } },
+      payments: { include: { author: { select: { name: true } } }, orderBy: { createdAt: "asc" } },
+    },
+  });
+  if (!sale) notFound();
+  if (viewer.role === "BRANCH_MANAGER" && sale.branchId !== viewer.branchId) notFound();
+  if (viewer.role === "SALES" && sale.managerId !== viewer.id) notFound();
+
+  const state = orderState(sale);
+  const cert = certState(sale, state.status, sale.branch?.certDays ?? 75);
+  const group = sale.student.memberships[0]?.group ?? null;
+  const editable = state.status === "UNPAID" || state.status === "PREPAID";
+  const canCancel = (viewer.role === "ADMIN" || viewer.role === "BRANCH_MANAGER") && state.status !== "CANCELLED";
+
+  // Editing: an order with money on it keeps its price version; an unpaid one follows the branch's current prices.
+  let branches = editable && sale.branch ? (await sellableBranches(viewer)).filter((b) => b.id === sale.branchId) : [];
+  if (editable && sale.branch && state.paid > 0 && sale.priceList) {
+    branches = [{ id: sale.branch.id, name: sale.branch.name, online: sale.branch.online, maxDiscountPct: sale.branch.maxDiscountPct, prices: parsePrices(sale.priceList.data), since: fmtDate(sale.priceList.createdAt) }];
+  }
+
+  return (
+    <>
+      <PageHeader
+        title={`Заказ · ${sale.student.name}`}
+        subtitle={<>{fmtDateTime(sale.createdAt)} · {sale.branch?.name ?? "без филиала"} · {sale.manager?.name ?? "—"}{sale.lead && <> · {canSee(viewer, "leads") ? <Link href={`/dashboard/leads?lead=${sale.lead.id}`} className="underline">сделка #{sale.lead.number}</Link> : `сделка #${sale.lead.number}`} ({sale.lead.stage.name})</>}</>}
+        actions={<Link href={`/dashboard/students/${sale.studentId}`} className="text-sm font-medium text-gray-600 underline hover:text-gray-900">Карточка студента</Link>}
+      />
+
+      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_420px]">
+        <div className="flex flex-col gap-6">
+          <Card title="Состав и сумма" actions={<Badge tone={STATUS_TONE[state.status]}>{ORDER_STATUS_LABEL[state.status]}</Badge>}>
+            <p className="text-sm">{sale.packageName && <span className="font-medium">{sale.packageName} · </span>}{contentsText(sale) || "—"}</p>
+            <dl className="mt-3 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
+              <div><dt className="text-xs text-gray-500">Сумма заказа</dt><dd className="text-lg font-semibold">{fmtMoney(sale.amount)}</dd></div>
+              <div><dt className="text-xs text-gray-500">Внесено</dt><dd className="text-lg font-semibold">{fmtMoney(state.paid)}</dd></div>
+              <div><dt className="text-xs text-gray-500">Осталось</dt><dd className={`text-lg font-semibold ${state.due > 0 && state.status !== "CANCELLED" ? "text-red-700" : ""}`}>{fmtMoney(state.status === "CANCELLED" ? 0 : state.due)}</dd></div>
+              <div><dt className="text-xs text-gray-500">Скидка</dt><dd className="text-lg font-semibold">{sale.discountPct ? `${sale.discountPct}%` : "—"}</dd></div>
+            </dl>
+            <p className="mt-2 text-xs text-gray-500">
+              Цена без скидки {fmtMoney(sale.listPrice)}{sale.discountReason && ` · причина скидки: ${sale.discountReason}`}
+              {sale.priceList && ` · прайс от ${fmtDate(sale.priceList.createdAt)}${state.paid > 0 ? " (зафиксирован)" : ""}`}
+              {sale.note && ` · ${sale.note}`}
+            </p>
+            {state.status === "CANCELLED" && <p className="mt-2 rounded-lg bg-gray-100 px-3 py-2 text-sm text-gray-700">Отменён {fmtDateTime(sale.cancelledAt!)}: {sale.cancelReason}</p>}
+            {state.status === "PREPAID" && (
+              <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
+                Предоплата: клиент должен доплатить {fmtMoney(state.due)}{sale.theoryFormat === "OFFLINE" ? (group ? ` до начала группы «${group.name}» (${fmtDate(group.firstLessonAt)})` : " до начала занятий в группе") : ""}.
+              </p>
+            )}
+          </Card>
+
+          <Card title="Оплаты">
+            {sale.payments.length === 0 ? <p className="text-sm text-gray-400">Оплат пока нет</p> : (
+              <ul className="divide-y divide-gray-100 text-sm">
+                {sale.payments.map((p) => (
+                  <li key={p.id} className="flex flex-wrap items-center justify-between gap-3 py-2">
+                    <div className={p.cancelledAt ? "text-gray-400 line-through" : ""}>
+                      <span className="font-medium">{p.amount < 0 ? `−${fmtMoney(-p.amount)} возврат` : fmtMoney(p.amount)}</span>
+                      <span className="text-gray-500"> · {METHOD[p.method]} · {fmtDateTime(p.createdAt)} · {p.author?.name ?? "—"}{p.note && ` · ${p.note}`}</span>
+                    </div>
+                    {p.cancelledAt ? <Badge>отменён</Badge> : viewer.role === "ADMIN" && state.status !== "CANCELLED" && p.amount > 0 && (
+                      <ActionForm action={undoPayment}><input type="hidden" name="id" value={p.id} /><ConfirmButton>Ошибочный</ConfirmButton></ActionForm>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {editable && (
+              <ActionForm action={addPayment} className="mt-4 flex flex-wrap items-end gap-2 border-t border-gray-100 pt-4" resetOnSuccess>
+                <input type="hidden" name="saleId" value={sale.id} />
+                <label className="flex w-36 flex-col gap-1 text-sm"><span className="font-medium text-gray-700">Сумма, ₸</span>
+                  <input name="payAmount" type="number" min={1} max={state.due} required defaultValue={state.due} className={inputCls} />
+                </label>
+                <label className="flex min-w-44 flex-1 flex-col gap-1 text-sm"><span className="font-medium text-gray-700">Способ</span>
+                  <select name="payMethod" defaultValue="KASPI" className={inputCls}>{PAY_METHODS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+                </label>
+                <label className="flex min-w-40 flex-1 flex-col gap-1 text-sm"><span className="font-medium text-gray-700">Комментарий</span>
+                  <input name="payNote" className={inputCls} />
+                </label>
+                <SubmitButton>Принять оплату</SubmitButton>
+              </ActionForm>
+            )}
+          </Card>
+
+          {editable && branches.length > 0 && (
+            <Card title="Изменить состав">
+              <ActionForm action={updateOrder}>
+                <input type="hidden" name="id" value={sale.id} />
+                <OrderFields
+                  branches={branches} branchId={sale.branchId} lockBranch paid={state.paid}
+                  initial={{
+                    packageId: sale.packageId, theory: sale.theoryFormat !== "NONE", autodromHours: sale.drivingClasses, cityHours: sale.cityHours, ownCarHours: sale.ownCarHours,
+                    pdd: sale.pddSubscription, med073: sale.spravka, discountPct: sale.discountPct, discountReason: sale.discountReason ?? "",
+                    transmission: sale.transmission ?? "", instructorPref: sale.instructorPref, note: sale.note ?? "",
+                  }}
+                />
+                <div><SubmitButton variant="secondary">Сохранить состав</SubmitButton></div>
+              </ActionForm>
+            </Card>
+          )}
+        </div>
+
+        <div className="flex flex-col gap-6">
+          {cert.status !== "NONE" && (
+            <Card title="Сертификат автошколы" actions={<Badge tone={cert.status === "RECEIVED" ? "green" : cert.status === "TO_LAUNCH" || cert.status === "READY" ? "red" : "amber"}>{CERT_LABEL[cert.status]}</Badge>}>
+              <p className="text-sm text-gray-600">
+                {cert.status === "WAIT_PAYMENT" && "Запускается на avtomektep.kz только после полной оплаты."}
+                {cert.status === "TO_LAUNCH" && (sale.theoryFormat === "OFFLINE" ? `Оплачено полностью. Запустите до начала группы${group ? ` (${fmtDate(group.firstLessonAt)})` : ""}.` : "Оплачено полностью — запустите сейчас.")}
+                {cert.status === "IN_PROGRESS" && `Запущен ${fmtDate(sale.certLaunchedAt!)}. Будет готов ${fmtDate(cert.readyAt!)} — через ${cert.daysLeft} дн.`}
+                {cert.status === "READY" && `Запущен ${fmtDate(sale.certLaunchedAt!)}, срок вышел ${fmtDate(cert.readyAt!)}. Скачайте сертификат на avtomektep.kz.`}
+                {cert.status === "RECEIVED" && `Получен ${fmtDate(sale.certReceivedAt!)} (запущен ${fmtDate(sale.certLaunchedAt!)}).`}
+              </p>
+              {(cert.status === "TO_LAUNCH" || cert.status === "IN_PROGRESS" || cert.status === "READY") && (
+                <ActionForm action={markOrder} className="mt-3">
+                  <input type="hidden" name="id" value={sale.id} />
+                  <input type="hidden" name="what" value={cert.status === "TO_LAUNCH" ? "certLaunch" : "certReceive"} />
+                  <div><SubmitButton variant={cert.status === "IN_PROGRESS" ? "secondary" : "primary"}>{cert.status === "TO_LAUNCH" ? "Запустил на avtomektep.kz" : "Сертификат получен"}</SubmitButton></div>
+                </ActionForm>
+              )}
+            </Card>
+          )}
+
+          {(sale.spravka || sale.pddSubscription) && state.status !== "CANCELLED" && (
+            <Card title="Выдача">
+              <div className="flex flex-col gap-3 text-sm">
+                {([["spravka", "Справка 073у", sale.spravka, sale.spravkaIssuedAt, "выдана", "Отметить выданной"], ["pdd", "Доступ к тестам ПДД", sale.pddSubscription, sale.pddOpenedAt, "открыт", "Отметить открытым"]] as const).filter((x) => x[2]).map(([what, label, , at, done, action]) => (
+                  <div key={what} className="flex flex-wrap items-center justify-between gap-2">
+                    <span>{label}: {at ? <span className="font-medium text-emerald-700">{done} {fmtDate(at)}</span> : <span className="font-medium text-amber-700">ещё нет</span>}</span>
+                    <ActionForm action={markOrder}>
+                      <input type="hidden" name="id" value={sale.id} /><input type="hidden" name="what" value={what} />
+                      <SubmitButton variant="secondary" size="sm">{at ? "Снять отметку" : action}</SubmitButton>
+                    </ActionForm>
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
+
+          {canCancel && (
+            <Card title="Отмена заказа">
+              <p className="mb-3 text-sm text-gray-500">Клиент отказался. Заказ перестаёт считаться, место в группе освобождается, сделка закрывается как нереализованная.</p>
+              <ActionForm action={cancelSale}>
+                <input type="hidden" name="id" value={sale.id} />
+                <Field label="Вернуть клиенту, ₸" hint={`внесено ${fmtMoney(Math.max(0, state.paid))}; 0 — без возврата`}>
+                  <input name="refund" type="number" min={0} max={Math.max(0, state.paid)} defaultValue={0} className={inputCls} />
+                </Field>
+                <Field label="Причина"><input name="reason" required className={inputCls} placeholder="Не дождался начала группы" /></Field>
+                <div><ConfirmButton>Отменить заказ</ConfirmButton></div>
+              </ActionForm>
+            </Card>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}

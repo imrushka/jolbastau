@@ -29,7 +29,7 @@ export async function Trials({
   studentParam: string;
 }) {
   const scope = branchFilter(viewer);
-  const branches = await prisma.branch.findMany({ where: scope.branchId ? { id: scope.branchId } : {}, orderBy: { name: "asc" } });
+  const branches = await prisma.branch.findMany({ where: { online: false, ...(scope.branchId ? { id: scope.branchId } : {}) }, orderBy: { name: "asc" } });
   const branch = branches.find((b) => b.id === branchParam) ?? branches[0];
   const now = new Date();
   const today = todayLocal(now);

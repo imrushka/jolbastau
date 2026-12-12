@@ -7,7 +7,8 @@ import { fmtRange } from "./time";
 export type Db = typeof prisma | Prisma.TransactionClient;
 
 const balanceInclude = {
-  sales: { select: { theoryClasses: true, drivingClasses: true } },
+  // A cancelled order gives nothing.
+  sales: { where: { cancelledAt: null }, select: { theoryClasses: true, drivingClasses: true } },
   refunds: { select: { theoryClasses: true, drivingClasses: true } },
   attendances: { select: { status: true, lesson: { select: { type: true, status: true, cardSubmittedAt: true } } } },
 } as const;
