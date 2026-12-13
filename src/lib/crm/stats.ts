@@ -94,7 +94,7 @@ export async function getStats(from: Date | null, now = new Date()) {
     came: count("DONE"),
     noShow: count("NO_SHOW"),
     cancelled: count("CANCELLED"),
-    awaiting: count("AWAITING") + count("NOW"),
+    awaiting: count("NOW"),
     rescheduled: rows.filter((r) => r.replaced).length,
     showRate: pct(count("DONE"), count("DONE") + count("NO_SHOW")),
     people: cameIds.size,

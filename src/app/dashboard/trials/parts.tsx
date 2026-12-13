@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { useState } from "react";
 import { Pencil } from "lucide-react";
 import { deleteAvailability, updateAvailability } from "../_actions/roster";
-import { cancelTrialAction, handOverAction, setTrialTeacherAction, trialTeachers, undoTrialAction } from "../_actions/trials";
+import { cancelTrialAction, handOverAction, setTrialOutcomeAction, setTrialTeacherAction, trialTeachers, undoTrialAction } from "../_actions/trials";
 import { CANCEL_REASONS, canReschedule, type TrialState } from "@/lib/lms/trial-rules";
 import { Select, TimeInput } from "../_ui/controls";
 import { Field } from "../_ui/ui";
@@ -86,6 +86,14 @@ export function TrialRowActions({ id, state, name, was, branchId, replaced, canE
     setTeachers(null);
     trialTeachers(id).then(setTeachers).catch(() => setTeachers([]));
   };
+  // A trial has no attendance card: it counts as held when its time passes, and this is how a manager says otherwise.
+  const outcome = async (came: boolean) => {
+    setBusy(true);
+    const r = await setTrialOutcomeAction({ lessonId: id, came }).catch(() => ({ error: "Нет связи с сервером" }) as const);
+    setBusy(false);
+    if (r.error) return toast(r.error, { tone: "error" });
+    toast(("text" in r && r.text) || "Готово", { undo: () => setTrialOutcomeAction({ lessonId: id, came: !came }) });
+  };
   const giveTo = async (teacherId: string) => {
     setBusy(true);
     const r = await setTrialTeacherAction({ lessonId: id, teacherId }).catch(() => ({ error: "Нет связи с сервером" }) as const);
@@ -100,6 +108,8 @@ export function TrialRowActions({ id, state, name, was, branchId, replaced, canE
         {canReschedule(state) && (
           <button type="button" onClick={() => setDialog(true)} className={`${btn} ${state === "UPCOMING" ? "bg-white text-gray-700 ring-gray-300 hover:ring-gray-900" : "bg-gray-900 text-white ring-gray-900 hover:bg-gray-800"}`}>Перенести</button>
         )}
+        {(state === "DONE" || state === "NOW") && <button type="button" disabled={busy} onClick={() => void outcome(false)} className={`${btn} bg-white text-red-700 ring-red-200 hover:ring-red-600`}>Не пришёл</button>}
+        {state === "NO_SHOW" && <button type="button" disabled={busy} onClick={() => void outcome(true)} className={`${btn} bg-white text-gray-700 ring-gray-300 hover:ring-gray-900`}>Всё-таки был</button>}
         {state === "UPCOMING" && <button type="button" onClick={() => (menu === "teacher" ? setMenu(null) : openTeachers())} className={`${btn} bg-white text-gray-700 ring-gray-300 hover:ring-gray-900`}>Преподаватель</button>}
         {state === "UPCOMING" && <button type="button" onClick={() => setMenu(menu === "cancel" ? null : "cancel")} className={`${btn} bg-white text-red-700 ring-red-200 hover:ring-red-600`}>Отменить</button>}
       </div>

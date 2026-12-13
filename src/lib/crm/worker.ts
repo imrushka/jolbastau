@@ -3,8 +3,9 @@ import { prisma } from "@/lib/prisma";
 import { processPayload, type WzPayload } from "./inbound";
 import { flushOutbox } from "./outbound";
 import { getSettings } from "./settings";
+import { settleTrials } from "@/lib/lms/trial-settle";
 
-interface WorkerState { timer?: NodeJS.Timeout; busy: boolean; lastPrune: number }
+interface WorkerState { timer?: NodeJS.Timeout; busy: boolean; lastPrune: number; lastTrials?: number }
 const g = globalThis as unknown as { crmWorker?: WorkerState };
 
 /** Processes a stored webhook; on failure it stays in the table and the worker tries again. */
@@ -33,6 +34,12 @@ async function tick(state: WorkerState) {
       select: { id: true },
     });
     for (const e of stuck) await processEvent(e.id);
+
+    // Trials that have just ended are closed without waiting for anyone's mark.
+    if (Date.now() - (state.lastTrials ?? 0) > 20_000) {
+      state.lastTrials = Date.now();
+      await settleTrials();
+    }
 
     if (Date.now() - state.lastPrune > 3600_000) {
       state.lastPrune = Date.now();

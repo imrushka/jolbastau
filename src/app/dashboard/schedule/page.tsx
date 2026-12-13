@@ -104,7 +104,7 @@ export default async function SchedulePage({ searchParams }: PageProps<"/dashboa
       short: l.type === "THEORY" ? `${l.group?.name ?? "Теория"}${l.number ? ` · №${l.number}` : ""}` : who,
       noTeacher: !l.teacher,
       // Ended lessons: ✓ card submitted, or «отметить» while the attendance card is still open.
-      card: cancelled || l.endsAt > now ? null : l.cardSubmittedAt ? "✓" : "отметить",
+      card: cancelled || l.endsAt > now ? null : l.cardSubmittedAt || l.type === "TRIAL" ? "✓" : "отметить",
       dim: !!groupHighlight && l.groupId !== groupHighlight,
       movable: canMove(l),
       seen: { startsAt: l.startsAt.toISOString(), endsAt: l.endsAt.toISOString(), roomId: l.roomId },

@@ -13,7 +13,7 @@ export default async function TeachersPage({ searchParams }: PageProps<"/dashboa
     prisma.teacher.findMany({ orderBy: [{ active: "desc" }, { name: "asc" }], include: { _count: { select: { availability: true } } } }),
     prisma.lesson.groupBy({
       by: ["teacherId"],
-      where: { status: "SCHEDULED", cardSubmittedAt: null, endsAt: { lte: new Date() }, teacherId: { not: null } },
+      where: { status: "SCHEDULED", cardSubmittedAt: null, endsAt: { lte: new Date() }, teacherId: { not: null }, type: { not: "TRIAL" } },
       _count: true,
     }),
   ]);

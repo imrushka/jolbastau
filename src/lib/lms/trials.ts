@@ -14,7 +14,8 @@ import { assertBookable, bookTrialTx, scheduleTx, trialAvailability, trialRoster
 import { logChange } from "./course";
 import { UserError } from "./errors";
 import type { Db } from "./queries";
-import { cancelReasonText, canReschedule, NO_SHOW_STAGE, TRIAL_STAGE, trialState, uncovered, type TrialInfo, type TrialState } from "./trial-rules";
+import { cancelReasonText, canReschedule, DECIDING_STAGE, NO_SHOW_STAGE, TRIAL_STAGE, trialState, uncovered, type TrialInfo, type TrialState } from "./trial-rules";
+import { orderState } from "./pricing";
 import { fmtDateTime, fmtRange } from "./time";
 
 type Tx = Prisma.TransactionClient;
@@ -257,16 +258,15 @@ export function rescheduleTrial(o: { fromId: string; branchId: string; startsAt:
     if (!from || from.type !== "TRIAL") throw new UserError("Пробный не найден");
     const state = stateOf(from);
     if (from.rescheduledTo) throw new UserError(`Этот пробный уже перенесён на ${fmtDateTime(from.rescheduledTo.startsAt)} — переносите последнюю запись`);
-    if (!canReschedule(state)) throw new UserError(state === "DONE" ? "Пробный проведён — переносить нечего" : "Пробный идёт прямо сейчас");
+    if (!canReschedule(state)) throw new UserError(state === "DONE" ? "Пробный прошёл. Если клиент не пришёл — сначала отметьте «Не пришёл», тогда его можно перенести" : "Пробный идёт прямо сейчас");
     const studentId = from.attendances[0]?.studentId;
     if (!studentId) throw new UserError("У пробного нет клиента");
     const was = { status: from.status as "SCHEDULED" | "CANCELLED", cancelReason: from.cancelReason, noShowAt: from.noShowAt?.toISOString() ?? null };
     const lead = from.leadId ? await tx.lead.findUnique({ where: { id: from.leadId }, select: { stageId: true, stage: { select: { kind: true } } } }) : null;
     if (lead?.stage.kind === "LOST") throw new UserError("Сделка закрыта как отказ — верните её в работу или начните новую, и запишите на пробный оттуда");
 
-    // Still ahead: it gives up its slot. Ended without a mark: the client did not come.
+    // Still ahead: it gives up its slot.
     if (state === "UPCOMING") await tx.lesson.update({ where: { id: from.id }, data: { status: "CANCELLED", cancelReason: "RESCHEDULED" } });
-    if (state === "AWAITING") await tx.lesson.update({ where: { id: from.id }, data: { noShowAt: new Date() } });
 
     const lesson = await bookTrialTx(tx, { branchId: o.branchId, startsAt: o.startsAt, teacherId: o.teacherId, studentId, leadId: from.leadId, rescheduledFromId: from.id, createdById: o.authorId });
     const n = await rescheduleCount(tx, lesson);
@@ -292,9 +292,46 @@ export async function markNoShowTx(tx: Db, leadId: string, authorId: string | nu
   if (state === "UPCOMING" || state === "NOW") {
     throw new UserError(`Пробный ещё впереди (${fmtRange(l.startsAt, l.endsAt)}). Если клиент не придёт — отмените или перенесите пробный в карточке сделки.`);
   }
-  if (state !== "AWAITING") return;
+  if (state !== "DONE") return;
   await tx.lesson.update({ where: { id: l.id }, data: { noShowAt: new Date() } });
+  await tx.attendance.updateMany({ where: { lessonId: l.id }, data: { status: "ABSENT" } });
   await logChange(tx, { branchId: l.branchId, lessonId: l.id, authorId, summary: "Отмечено менеджером: клиент не пришёл" });
+}
+
+/**
+ * The manager's word on a trial that has started: the client came, or did not. This is the only
+ * mark a trial gets — there is no attendance card. The deal follows unless money is already on it.
+ */
+export function setTrialOutcome(lessonId: string, came: boolean, authorId: string): Promise<{ leadIds: string[]; text: string; changed: boolean }> {
+  return prisma.$transaction(async (tx) => {
+    const l = await tx.lesson.findUnique({ where: { id: lessonId }, include: trialInclude });
+    if (!l || l.type !== "TRIAL") throw new UserError("Пробный не найден");
+    const state = stateOf(l);
+    const name = l.attendances[0]?.student.name ?? "клиент";
+    if (state === "CANCELLED") throw new UserError("Пробный отменён");
+    if (state === "UPCOMING") throw new UserError("Пробный ещё не начался. Если клиент не придёт — отмените или перенесите его");
+    if (l.rescheduledTo) throw new UserError(`Этот пробный уже перенесён на ${fmtDateTime(l.rescheduledTo.startsAt)} — отметка относится к новой записи`);
+    const leadIds = l.leadId ? [l.leadId] : [];
+    if (came === (state !== "NO_SHOW")) return { leadIds, text: came ? `${name}: пробный прошёл` : `${name}: не пришёл`, changed: false };
+
+    await tx.lesson.update({ where: { id: l.id }, data: { noShowAt: came ? null : new Date() } });
+    await tx.attendance.updateMany({ where: { lessonId: l.id }, data: { status: came ? "PRESENT" : "ABSENT" } });
+    await logChange(tx, { branchId: l.branchId, lessonId: l.id, authorId, summary: came ? "Отметка исправлена: клиент был на пробном" : "Отмечено менеджером: клиент не пришёл" });
+
+    if (l.leadId) {
+      const lead = await tx.lead.findUnique({ where: { id: l.leadId }, select: { stageId: true, stage: { select: { kind: true } } } });
+      const sales = await tx.sale.findMany({ where: { leadId: l.leadId, cancelledAt: null }, include: { payments: true } });
+      const paid = sales.some((s) => orderState(s).paid > 0);
+      const target = came ? DECIDING_STAGE : NO_SHOW_STAGE;
+      const movable = came ? lead?.stageId === NO_SHOW_STAGE : lead?.stageId === TRIAL_STAGE || lead?.stageId === DECIDING_STAGE;
+      await logEvent(asTx(tx), l.leadId, "FIELD", came ? `Был на пробном уроке ${fmtRange(l.startsAt, l.endsAt)} (отметка исправлена)` : `Не пришёл на пробный урок ${fmtRange(l.startsAt, l.endsAt)}`, authorId);
+      // A deal with money on it follows the money; a closed one stays closed.
+      if (lead && lead.stage.kind === "OPEN" && movable && !paid && (await tx.leadStage.findUnique({ where: { id: target } }))) {
+        await moveLead(asTx(tx), { leadId: l.leadId, stageId: target, authorId });
+      }
+    }
+    return { leadIds, text: came ? `${name}: был на пробном` : `${name}: не пришёл на пробный`, changed: true };
+  });
 }
 
 /** A deal closed as lost gives its trial slot back. */

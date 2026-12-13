@@ -10,7 +10,6 @@ import { logChange, syncGroup, unplacedMinutes } from "@/lib/lms/course";
 import { getBalance } from "@/lib/lms/queries";
 import { MAX_LESSON_MIN, TRIAL_MINUTES, type Slot } from "@/lib/lms/schedule";
 import { fmtDateTime, fmtHours, fmtRange, minutesBetween, parseLocal, SLOT_MIN } from "@/lib/lms/time";
-import { leadProgress } from "@/lib/crm/automation";
 import { date, formAction, int, opt, req, str, time, UserError } from "./util";
 
 function slotFrom(fd: FormData, durationMin: number) {
@@ -224,6 +223,7 @@ export const submitCard = formAction(async (fd) => {
     where: { id: req(fd, "lessonId", "Занятие") },
     include: { attendances: { include: { student: true } }, teacher: true, group: true },
   });
+  if (lesson.type === "TRIAL") throw new UserError("У пробного урока нет карточки посещаемости: он закрывается сам. Если клиент не пришёл — менеджер нажимает «Не пришёл».");
   const own = viewer.role === "TEACHER" && viewer.teacherId === lesson.teacherId;
   if (!own && !canManageBranch(viewer, lesson.branchId)) throw new UserError("Это не ваше занятие");
   if (lesson.endsAt > new Date()) throw new UserError("Карточка откроется после окончания занятия");
@@ -265,12 +265,6 @@ export const submitCard = formAction(async (fd) => {
       });
     }
   });
-  if (lesson.type === "TRIAL" && !lesson.cardSubmittedAt) {
-    for (const m of marks) {
-      const studentId = lesson.attendances.find((a) => a.id === m.id)?.studentId;
-      if (studentId) await leadProgress(studentId, { kind: m.status === "PRESENT" ? "trialDone" : "trialMissed" }, viewer.id, lesson.leadId);
-    }
-  }
   refresh();
   return { message: missing.length ? `Карточка сдана. Менеджеру филиала отправлено задач: ${missing.length}` : "Карточка сдана" };
 });

@@ -11,7 +11,7 @@ export const TRIAL_STAGE = "stage_trial";
 export const NO_SHOW_STAGE = "stage_trialdone";
 export const DECIDING_STAGE = "stage_deciding";
 
-export type TrialState = "UPCOMING" | "NOW" | "AWAITING" | "DONE" | "NO_SHOW" | "CANCELLED";
+export type TrialState = "UPCOMING" | "NOW" | "DONE" | "NO_SHOW" | "CANCELLED";
 
 export interface TrialFacts {
   status: string;
@@ -24,22 +24,22 @@ export interface TrialFacts {
 }
 
 /**
- * One answer for every screen. Order matters: a cancelled trial is cancelled whatever else is
- * set; the attendance card beats the manager's "did not come"; then the clock decides.
+ * One answer for every screen. A trial has no attendance card to wait for: once its time has
+ * passed it is held, unless a manager said the client did not come. Order matters: a cancelled
+ * trial is cancelled whatever else is set; then "did not come"; then the clock decides.
  */
 export function trialState(t: TrialFacts, now: Date): TrialState {
   if (t.status === "CANCELLED") return "CANCELLED";
-  if (t.cardSubmittedAt) return t.attendance === "PRESENT" ? "DONE" : "NO_SHOW";
   if (t.noShowAt) return "NO_SHOW";
+  if (t.cardSubmittedAt && t.attendance === "ABSENT") return "NO_SHOW";
   if (t.startsAt > now) return "UPCOMING";
   if (t.endsAt > now) return "NOW";
-  return "AWAITING";
+  return "DONE";
 }
 
 export const TRIAL_STATE_LABEL: Record<TrialState, string> = {
   UPCOMING: "Ожидается",
   NOW: "Идёт сейчас",
-  AWAITING: "Ждёт отметки",
   DONE: "Проведён",
   NO_SHOW: "Не пришёл",
   CANCELLED: "Отменён",
@@ -48,14 +48,13 @@ export const TRIAL_STATE_LABEL: Record<TrialState, string> = {
 export const TRIAL_STATE_TONE: Record<TrialState, "gray" | "green" | "amber" | "red" | "blue" | "violet"> = {
   UPCOMING: "violet",
   NOW: "blue",
-  AWAITING: "amber",
   DONE: "green",
   NO_SHOW: "red",
   CANCELLED: "gray",
 };
 
 /** A trial that can be replaced by a new one: it will not happen, or the client did not come. */
-export const canReschedule = (s: TrialState) => s === "UPCOMING" || s === "CANCELLED" || s === "NO_SHOW" || s === "AWAITING";
+export const canReschedule = (s: TrialState) => s === "UPCOMING" || s === "CANCELLED" || s === "NO_SHOW";
 /** Still on the schedule and not started: can be cancelled or given to another teacher. */
 export const isAhead = (s: TrialState) => s === "UPCOMING";
 

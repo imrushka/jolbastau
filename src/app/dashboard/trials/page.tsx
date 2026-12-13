@@ -22,7 +22,7 @@ const WHEN = [
   ["all", "Все"],
 ] as const;
 type When = (typeof WHEN)[number][0];
-const STATES: TrialState[] = ["UPCOMING", "NOW", "AWAITING", "DONE", "NO_SHOW", "CANCELLED"];
+const STATES: TrialState[] = ["UPCOMING", "NOW", "DONE", "NO_SHOW", "CANCELLED"];
 const LIMIT = 300;
 const selectCls = "w-44 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-gray-900";
 
@@ -98,8 +98,8 @@ export default async function TrialsPage({ searchParams }: PageProps<"/dashboard
   const counts = await rescheduleCounts(prisma, found);
   const st = (l: { status: string; startsAt: Date; endsAt: Date; cardSubmittedAt: Date | null; noShowAt: Date | null; attendances: { status: string }[] }) => trialState({ ...l, attendance: l.attendances[0]?.status ?? null }, now);
   let rows = found.slice(0, LIMIT).map((l) => ({ l, state: st(l) }));
-  // «Требуют действия»: ended without a mark, or missed / cancelled and not rescheduled yet.
-  if (when === "attention" && !day) rows = rows.filter((r) => !r.l.rescheduledTo && (r.state === "AWAITING" || r.state === "NO_SHOW" || (r.state === "CANCELLED" && !r.l.cancelReason?.startsWith("DEAL_CLOSED"))));
+  // «Требуют действия»: missed or cancelled and not rescheduled yet.
+  if (when === "attention" && !day) rows = rows.filter((r) => !r.l.rescheduledTo && (r.state === "NO_SHOW" || (r.state === "CANCELLED" && !r.l.cancelReason?.startsWith("DEAL_CLOSED"))));
   if (stateFilter) rows = rows.filter((r) => r.state === stateFilter);
 
   const todayStates = todayRows.map(st);
@@ -200,7 +200,6 @@ export default async function TrialsPage({ searchParams }: PageProps<"/dashboard
                   <td className="px-4 py-3 max-xl:col-start-2 max-xl:row-start-4 max-xl:py-0.5">
                     {boughtIt ? <span className="inline-flex rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">купил</span>
                       : state === "DONE" && a ? <Link href={`/dashboard/sales/new?student=${a.studentId}${l.lead ? `&lead=${l.lead.id}` : ""}`} className="text-xs font-medium text-gray-900 underline">Оформить продажу</Link>
-                      : state === "AWAITING" ? <Link href={`/dashboard/lessons/${l.id}`} className="text-xs font-medium text-amber-700 underline">Отметить</Link>
                       : <span className="text-xs text-gray-300 max-xl:hidden">—</span>}
                   </td>
                   <td className="px-4 py-3 max-xl:col-span-2 max-xl:row-start-5 max-xl:py-1.5">

@@ -102,7 +102,7 @@ export default async function LeadStatsPage({ searchParams }: PageProps<"/dashbo
               <Stat label="Купили после пробного" value={show(trial.buyRate)} hint={`${trial.bought} из ${trial.people} пришедших`} />
               <Stat label="Доходимость" value={show(trial.showRate)} hint={`пришли ${trial.came} · не пришли ${trial.noShow}`} />
               <Stat label="Записей на пробный" value={trial.total} hint={`отменено ${trial.cancelled} · перенесено ${trial.rescheduled}`} />
-              <Stat label="Ждут отметки" value={trial.awaiting} hint="прошли, но преподаватель не отметил" />
+              <Stat label="Идут сейчас" value={trial.awaiting} hint="пробный считается проведённым, пока менеджер не отметит «Не пришёл»" />
             </div>
             {trial.teachers.length > 0 && (
               <Card title="По преподавателям">

@@ -37,7 +37,7 @@ export default async function TeacherPage({ params, searchParams }: PageProps<"/
       orderBy: { startsAt: "desc" },
     }),
     prisma.lesson.findMany({
-      where: { teacherId: teacher.id, status: "SCHEDULED", cardSubmittedAt: null, endsAt: { lte: now } },
+      where: { teacherId: teacher.id, status: "SCHEDULED", cardSubmittedAt: null, endsAt: { lte: now }, type: { not: "TRIAL" } },
       include: { group: true, attendances: { include: { student: true } } },
       orderBy: { startsAt: "asc" },
     }),

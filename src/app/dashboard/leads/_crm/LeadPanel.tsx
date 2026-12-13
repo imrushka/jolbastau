@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Check, ExternalLink, Phone, Trash2, X } from "lucide-react";
 import type { LeadFullDTO, LeadTaskDTO, MessageDTO } from "@/lib/crm/dto";
 import { api, fmtDateTime, fmtPhone, money, newId, useLive, useMeta, useNow, type Meta } from "./client";
-import { cancelTrialAction, undoTrialAction } from "../../_actions/trials";
+import { cancelTrialAction, setTrialOutcomeAction, undoTrialAction } from "../../_actions/trials";
 import { CANCEL_REASONS, canReschedule, TRIAL_STAGE } from "@/lib/lms/trial-rules";
 import { TEMPLATE_PRICE_TG } from "@/lib/crm/rules";
 import { Select } from "../../_ui/controls";
@@ -346,6 +346,16 @@ function Info({ data, meta, patch, act, onOpenLead, onClose, onGone, error }: {
       toast(r.text ?? "Пробный отменён", { undo: undo ? () => undoTrialAction(undo) : undefined });
     });
 
+  // A trial has no attendance card: it counts as held once its time has passed, unless the manager says otherwise.
+  const trialOutcome = (came: boolean) =>
+    act(async () => {
+      if (!trial) return;
+      const id = trial.id;
+      const r = await setTrialOutcomeAction({ lessonId: id, came });
+      if (r.error) throw new Error(r.error);
+      toast(r.text ?? "Готово", { undo: () => setTrialOutcomeAction({ lessonId: id, came: !came }) });
+    });
+
   const openTasks = data.tasks.filter((t) => !t.doneAt);
   const doneTasks = data.tasks.filter((t) => t.doneAt);
   const lms = (path: string) => `/dashboard/leads/${lead.id}/student?next=${encodeURIComponent(path)}`;
@@ -482,17 +492,22 @@ function Info({ data, meta, patch, act, onOpenLead, onClose, onGone, error }: {
       <div className="border-b border-gray-100 px-4 py-2.5">
         <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400">Пробный урок</p>
         {trial ? (
-          <div className={`rounded-xl px-3 py-2.5 ring-1 ${trial.state === "NO_SHOW" || trial.state === "CANCELLED" ? "bg-red-50/60 ring-red-200" : trial.state === "AWAITING" ? "bg-amber-50 ring-amber-200" : "bg-gray-50 ring-gray-200"}`}>
+          <div className={`rounded-xl px-3 py-2.5 ring-1 ${trial.state === "NO_SHOW" || trial.state === "CANCELLED" ? "bg-red-50/60 ring-red-200" : "bg-gray-50 ring-gray-200"}`}>
             <TrialPatch state={trial.state} reschedules={trial.reschedules} />
             <a href={`/dashboard/lessons/${trial.id}`} className="mt-1 block text-sm font-semibold text-gray-900 hover:underline">{fmtDateTime(trial.startsAt)}</a>
             <p className="text-xs text-gray-600">{[trial.teacherName, trial.branchName, trial.roomName].filter(Boolean).join(" · ")}</p>
             {data.person.other && <p className="text-xs text-gray-600">Придёт: {trial.studentName}</p>}
             {trial.state === "CANCELLED" && trial.cancelReason && <p className="text-xs text-gray-600">Причина: {trial.cancelReason}</p>}
-            {trial.state === "AWAITING" && <p className="text-xs text-amber-800">Время прошло, а отметки нет: преподаватель сдаёт карточку — или перенесите, если клиент не пришёл.</p>}
             {!closed && (
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {canReschedule(trial.state) && (
                   <button type="button" onClick={reschedule} className={`rounded-lg px-2.5 py-1.5 text-xs font-medium ${live ? "bg-white text-gray-700 ring-1 ring-gray-300 hover:ring-gray-900" : "bg-gray-900 text-white hover:bg-gray-800"}`}>Перенести</button>
+                )}
+                {(trial.state === "DONE" || trial.state === "NOW") && (
+                  <button type="button" onClick={() => void trialOutcome(false)} className="rounded-lg bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 ring-1 ring-red-200 hover:ring-red-600">Не пришёл</button>
+                )}
+                {trial.state === "NO_SHOW" && (
+                  <button type="button" onClick={() => void trialOutcome(true)} className="rounded-lg bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 ring-1 ring-gray-300 hover:ring-gray-900">Всё-таки был</button>
                 )}
                 {trial.state === "UPCOMING" && !cancelling && (
                   <button type="button" onClick={() => setCancelling(true)} className="rounded-lg bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 ring-1 ring-red-200 hover:ring-red-600">Отменить</button>

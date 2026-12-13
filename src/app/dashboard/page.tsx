@@ -44,7 +44,7 @@ export default async function DashboardHome() {
     }),
     // Trial attendees from the last 2 weeks who haven't bought anything yet.
     prisma.lesson.findMany({
-      where: { ...scope, type: "TRIAL", status: "SCHEDULED", endsAt: { lte: now, gte: twoWeeksAgo }, attendances: { some: { student: { sales: { none: {} } } } } },
+      where: { ...scope, type: "TRIAL", status: "SCHEDULED", noShowAt: null, endsAt: { lte: now, gte: twoWeeksAgo }, attendances: { some: { status: { not: "ABSENT" }, student: { sales: { none: {} } } } } },
       include: { attendances: { include: { student: true } } },
       orderBy: { startsAt: "desc" },
       take: 10,
@@ -63,7 +63,7 @@ export default async function DashboardHome() {
           orderBy: { firstLessonAt: "asc" },
         }),
         prisma.lesson.findMany({
-          where: { ...scope, status: "SCHEDULED", cardSubmittedAt: null, endsAt: { lte: now } },
+          where: { ...scope, status: "SCHEDULED", cardSubmittedAt: null, endsAt: { lte: now }, type: { not: "TRIAL" } },
           include: { teacher: true, group: true, attendances: { include: { student: true }, take: 1 } },
           orderBy: { endsAt: "asc" },
         }),
@@ -244,7 +244,7 @@ async function PersonalHome({ viewer }: { viewer: Viewer }) {
     ? await Promise.all([
         prisma.lesson.findMany({ where: { ...where, status: "SCHEDULED", endsAt: { gt: now } }, include, orderBy: { startsAt: "asc" }, take: 20 }),
         isTeacher
-          ? prisma.lesson.findMany({ where: { ...where, status: "SCHEDULED", endsAt: { lte: now }, cardSubmittedAt: null }, include, orderBy: { startsAt: "asc" } })
+          ? prisma.lesson.findMany({ where: { ...where, status: "SCHEDULED", endsAt: { lte: now }, cardSubmittedAt: null, type: { not: "TRIAL" } }, include, orderBy: { startsAt: "asc" } })
           : Promise.resolve([]),
         isTeacher && viewer.teacherId ? workload(month.from, month.to, [viewer.teacherId]) : Promise.resolve(new Map()),
       ])

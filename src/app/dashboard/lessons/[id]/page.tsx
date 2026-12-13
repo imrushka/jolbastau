@@ -4,6 +4,9 @@ import { prisma } from "@/lib/prisma";
 import { canManageBranch, requireSection } from "@/lib/lms/access";
 import { fmtDateTime, fmtHours, fmtMoney, fmtRange, fmtTime, localParts } from "@/lib/lms/time";
 import { addStudentToLesson, deleteLesson, setLessonStatus, submitCard, updateLesson } from "../../_actions/lessons";
+import { trialState } from "@/lib/lms/trial-rules";
+import { TrialRowActions } from "../../trials/parts";
+import { TrialPatch } from "../../_ui/trial-bits";
 import { Select } from "../../_ui/controls";
 import { ActionForm, ConfirmButton, SubmitButton } from "../../_ui/form";
 import { DateTimeFields, RoomField, SelectField } from "../../_ui/pickers";
@@ -20,6 +23,7 @@ export default async function LessonPage({ params }: PageProps<"/dashboard/lesso
       teacher: true,
       group: true,
       cardSubmittedBy: { select: { name: true } },
+      rescheduledTo: { select: { id: true } },
       attendances: { include: { student: true }, orderBy: { student: { name: "asc" } } },
       changes: { include: { author: { select: { name: true } } }, orderBy: { createdAt: "desc" }, take: 10 },
     },
@@ -35,6 +39,7 @@ export default async function LessonPage({ params }: PageProps<"/dashboard/lesso
   const cancelled = lesson.status === "CANCELLED";
   const minutes = (lesson.endsAt.getTime() - lesson.startsAt.getTime()) / 60_000;
   const start = localParts(lesson.startsAt);
+  const trial = trialState({ ...lesson, attendance: lesson.attendances[0]?.status ?? null }, now);
 
   const [teachers, rooms, students] = await Promise.all([
     canEdit && !ended
@@ -61,7 +66,7 @@ export default async function LessonPage({ params }: PageProps<"/dashboard/lesso
           <span className="flex flex-wrap items-center gap-2">
             <Badge tone={LESSON_TYPE_TONE[lesson.type]}>{LESSON_TYPE_LABEL[lesson.type]}</Badge>
             {cancelled && <Badge tone="red">Отменено</Badge>}
-            {lesson.cardSubmittedAt && <Badge tone="green">Проведено</Badge>}
+            {lesson.cardSubmittedAt && lesson.type !== "TRIAL" && <Badge tone="green">Проведено</Badge>}
             <span>
               {fmtRange(lesson.startsAt, lesson.endsAt)} · {minutes < 60 ? `${minutes} мин` : fmtHours(minutes)} · {lesson.branch.name}
               {lesson.room && ` · ${lesson.room.name}`} · {lesson.teacher?.name ?? "преподаватель не назначен"}
@@ -73,6 +78,36 @@ export default async function LessonPage({ params }: PageProps<"/dashboard/lesso
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_400px]">
         <div className="flex flex-col gap-6">
+          {lesson.type === "TRIAL" ? (
+          <Card title="Пробный урок">
+            <div className="flex flex-wrap items-center gap-2">
+              <TrialPatch state={trial} />
+              <span className="text-sm text-gray-700">{lesson.attendances[0]?.student.name ?? "клиент"}</span>
+            </div>
+            <p className="mt-2 text-sm text-gray-500">
+              У пробного нет карточки посещаемости. Когда его время проходит, он считается проведённым, а сделка переходит в «Принимают решение».
+              {canEdit ? " Если клиент не пришёл — отметьте это, тогда пробный можно перенести." : " Если клиент не пришёл — скажите менеджеру."}
+            </p>
+            {canEdit && (
+              <div className="mt-3 flex">
+                <TrialRowActions
+                  id={lesson.id}
+                  state={trial}
+                  name={lesson.attendances[0]?.student.name ?? "клиент"}
+                  was={`${fmtRange(lesson.startsAt, lesson.endsAt)}${lesson.teacher ? ` · ${lesson.teacher.name}` : ""}`}
+                  branchId={lesson.branchId}
+                  replaced={!!lesson.rescheduledTo || !!lesson.cancelReason?.startsWith("DEAL_CLOSED")}
+                  canEdit
+                />
+              </div>
+            )}
+            {lesson.cardSubmittedAt && lesson.paidMinutes != null && lesson.paidRate != null && (viewer.role === "ADMIN" || viewer.role === "TEACHER") && (
+              <p className="mt-4 text-xs text-gray-500">
+                Оплата преподавателю: {lesson.paidMinutes} мин × {fmtMoney(lesson.paidRate)}/ч = {fmtMoney(Math.round((lesson.paidMinutes * lesson.paidRate) / 60))}
+              </p>
+            )}
+          </Card>
+          ) : (
           <Card title="Карточка посещаемости">
             {cancelled ? (
               <p className="text-sm text-gray-500">Занятие отменено — карточка не нужна.</p>
@@ -127,6 +162,7 @@ export default async function LessonPage({ params }: PageProps<"/dashboard/lesso
               </p>
             )}
           </Card>
+          )}
 
           {manager && lesson.type === "THEORY" && (
             <Card title="Добавить студента на это занятие">

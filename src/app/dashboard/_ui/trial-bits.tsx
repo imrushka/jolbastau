@@ -3,7 +3,6 @@ import { TRIAL_STATE_LABEL, type TrialState } from "@/lib/lms/trial-rules";
 const TONE: Record<TrialState, string> = {
   UPCOMING: "bg-violet-100 text-violet-800",
   NOW: "bg-sky-100 text-sky-800",
-  AWAITING: "bg-amber-100 text-amber-800",
   DONE: "bg-emerald-100 text-emerald-800",
   NO_SHOW: "bg-red-100 text-red-700",
   CANCELLED: "bg-gray-200 text-gray-700",

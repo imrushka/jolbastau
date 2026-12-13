@@ -318,7 +318,7 @@ function LessonList({ items, now }: { items: AttendanceRow[]; now: Date }) {
                 <Badge tone="red">отменено</Badge>
               ) : l.cardSubmittedAt ? (
                 <Badge tone={a.status === "PRESENT" ? "green" : "red"}>{ATTENDANCE_LABEL[a.status]}</Badge>
-              ) : l.endsAt <= now ? (
+              ) : l.endsAt <= now && l.type !== "TRIAL" ? (
                 <Badge tone="amber">ждёт карточку</Badge>
               ) : null}
             </span>

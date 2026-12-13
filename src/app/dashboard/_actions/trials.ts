@@ -10,7 +10,7 @@ import { trialAvailability, trialRoster } from "@/lib/lms/booking";
 import { UserError } from "@/lib/lms/errors";
 import { TRIAL_MINUTES } from "@/lib/lms/schedule";
 import { CANCEL_REASONS } from "@/lib/lms/trial-rules";
-import { bookTrialFor, cancelTrial, handOverTrials, rescheduleTrial, setTrialTeacher, undoTrial, type TrialUndo } from "@/lib/lms/trials";
+import { bookTrialFor, cancelTrial, handOverTrials, rescheduleTrial, setTrialOutcome, setTrialTeacher, undoTrial, type TrialUndo } from "@/lib/lms/trials";
 import { addDays, localParts, minutesToTime, parseLocal, SLOT_MIN, startOfWeek, timeToMinutes, todayLocal, WEEKDAY_SHORT } from "@/lib/lms/time";
 
 export interface ActionResult {
@@ -164,6 +164,15 @@ export async function cancelTrialAction(input: { lessonId: string; reason: strin
     const note = String(input.note ?? "").trim().slice(0, 200);
     if (code === "OTHER" && !note) throw new UserError("Напишите, почему пробный отменяется");
     return cancelTrial(String(input.lessonId), note ? `${code}: ${note}` : code, viewer.id);
+  });
+}
+
+/** «Не пришёл» / «Был»: the manager's word on a trial that has started. A trial has no attendance card. */
+export async function setTrialOutcomeAction(input: { lessonId: string; came: boolean }): Promise<ActionResult> {
+  return run(async (viewer) => {
+    await trialBranch(viewer, String(input.lessonId));
+    const { leadIds, text } = await setTrialOutcome(String(input.lessonId), input.came === true, viewer.id);
+    return { leadIds, text };
   });
 }
 
