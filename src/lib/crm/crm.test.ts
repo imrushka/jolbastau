@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { formatPhone, looksLikePhone, normalizePhone } from "./phone";
-import { AMBIGUOUS_RETRY_MS, decideRetry, errorText, nextStatus, preview, SAFE_RETRY_MS, windowOpen } from "./rules";
+import { AMBIGUOUS_RETRY_MS, decideRetry, errorText, nextStatus, pickUniversal, preview, SAFE_RETRY_MS, templateText, windowOpen } from "./rules";
 
 test("phones are normalised to digits in international format", () => {
   assert.equal(normalizePhone("+7 (707) 123-45-67"), "77071234567");
@@ -143,4 +143,20 @@ test("working hours for answers are 09:00–21:00 Almaty", () => {
   assert.equal(inWorkHours(new Date("2026-12-14T04:00:00Z")), true); // 09:00
   assert.equal(inWorkHours(new Date("2026-12-14T03:59:00Z")), false); // 08:59
   assert.equal(inWorkHours(new Date("2026-12-14T16:00:00Z")), false); // 21:00
+});
+
+test("templateText: one paragraph for a template variable", () => {
+  assert.equal(templateText("  Здравствуйте!\n\nЖдём вас\tзавтра   в 10:00 "), "Здравствуйте! Ждём вас завтра в 10:00");
+});
+
+test("pickUniversal: the approved template whose body is a single variable", () => {
+  const filler = "\u3164\u3164 \u3164 ";
+  const universal = { templateGuid: "u1", status: "approved", channels: ["ch"], isTrickyTemplate: true, components: [{ type: "BODY", text: `${filler}{{1}} .${filler}` }, { type: "FOOTER", text: filler }] };
+  const promo = { templateGuid: "p1", status: "approved", channels: ["ch"], components: [{ type: "BODY", text: "Здравствуйте, {{1}}! Скидка 10%" }] };
+  const pending = { ...universal, templateGuid: "u2", status: "pending" };
+  const withPhoto = { ...universal, templateGuid: "u3", components: [{ type: "HEADER", format: "IMAGE" }, { type: "BODY", text: "{{1}}" }] };
+  const other = { ...universal, templateGuid: "u4", channels: ["another"] };
+  assert.equal(pickUniversal([promo, pending, withPhoto, other, universal], "ch")?.templateGuid, "u1");
+  assert.equal(pickUniversal([promo, pending, withPhoto, other], "ch"), null);
+  assert.equal(pickUniversal([], "ch"), null);
 });

@@ -83,6 +83,8 @@ export interface Meta {
   /** The viewer may open the settings and the statistics, and delete deals. */
   admin: boolean;
   connected: boolean;
+  /** The channel has an approved universal template: a text reaches a client who has been silent for 24 hours. */
+  template: boolean;
 }
 
 let metaCache: Meta | null = null;

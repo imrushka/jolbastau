@@ -52,6 +52,46 @@ export function windowOpen(lastInboundAt: Date | null | undefined, now: Date): b
   return !!lastInboundAt && now.getTime() - lastInboundAt.getTime() < 24 * 3600_000;
 }
 
+/** Longest text a universal template carries: Meta allows 1024 characters for the whole body, filler included. */
+export const TEMPLATE_TEXT_MAX = 1000;
+
+/** A template variable is one paragraph: no line breaks, tabs or runs of spaces. */
+export function templateText(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+export interface WabaTemplate {
+  templateGuid: string;
+  title?: string | null;
+  status?: string | null;
+  channels?: string[] | null;
+  isTrickyTemplate?: boolean | null;
+  order?: number | null;
+  components?: { type?: string | null; text?: string | null; format?: string | null; buttons?: unknown[] | null }[] | null;
+}
+
+// Invisible characters Wazzup pads its universal templates with (Meta refuses a body that is only a variable).
+const FILLER = /[\s\u3164\u115F\u1160\uFFA0\u2800\u200B-\u200D\u00A0.]/g;
+
+/**
+ * Wazzup's «универсальный шаблон» for a channel: an approved template whose whole body is one variable,
+ * so any text can open a conversation outside the 24-hour window. Null when there is none.
+ */
+export function pickUniversal(list: WabaTemplate[], channelId: string): WabaTemplate | null {
+  const fits = list.filter((t) => {
+    if (!t.templateGuid || (t.status ?? "").toLowerCase() !== "approved") return false;
+    if (t.channels?.length && !t.channels.includes(channelId)) return false;
+    const parts = t.components ?? [];
+    const body = parts.find((c) => c.type === "BODY");
+    if (!body?.text || (body.text.match(/\{\{\d+\}\}/g) ?? []).length !== 1) return false;
+    if (body.text.replace("{{1}}", "").replace(FILLER, "") !== "") return false;
+    // Nothing else may need a value or a file from us.
+    return parts.every((c) => c.type === "BODY" || (c.type === "FOOTER" && !/\{\{/.test(c.text ?? "")) || (c.type === "HEADER" && (c.format ?? "TEXT") === "TEXT" && !/\{\{/.test(c.text ?? "")));
+  });
+  fits.sort((a, b) => Number(!!b.isTrickyTemplate) - Number(!!a.isTrickyTemplate) || (a.order ?? 0) - (b.order ?? 0));
+  return fits[0] ?? null;
+}
+
 /** Short one-line preview of a message for chat lists and cards. */
 export function preview(m: { type: string; text?: string | null; fileName?: string | null; isDeleted?: boolean }): string {
   if (m.isDeleted) return "Сообщение удалено";
@@ -81,7 +121,9 @@ const ERRORS: Record<string, string> = {
   MESSAGES_TOO_LONG_WABA: "Сообщение слишком длинное",
   MESSAGE_TEXT_TOO_LONG: "Сообщение слишком длинное",
   BAD_CONTACT: "Этого номера нет в WhatsApp",
-  TEMPLATE_REJECTED: "Шаблон отклонён",
+  TEMPLATE_REJECTED: "WhatsApp не принял шаблон. Сообщение не доставлено — дождитесь, пока клиент напишет сам",
+  MESSAGES_TOO_LONG_WABA_TEMPLATE: "Текст слишком длинный для шаблона WhatsApp",
+  MESSAGES_TOO_LONG_WABA_HEADER: "Текст слишком длинный для шаблона WhatsApp",
   INVALID_MESSAGE_DATA: "Wazzup не принял сообщение: неверные данные",
   "24_HOURS_EXCEEDED": "Прошло больше 24 часов с последнего сообщения клиента — можно отправить только шаблон",
 };

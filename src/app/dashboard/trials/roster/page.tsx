@@ -96,7 +96,7 @@ export default async function RosterPage({ searchParams }: PageProps<"/dashboard
                     <div className="mt-2.5 flex flex-wrap gap-1.5">
                       {here.length === 0 && <span className="text-sm text-amber-700">Часы не заданы — пробные этому преподавателю не назначаются</span>}
                       {here.map((a) => (
-                        <WindowChip key={a.id} id={a.id} canEdit={canEdit} label={<span data-window={`${WEEKDAY_SHORT[a.weekday - 1]} ${a.startTime}–${a.endTime}`}><b className="font-semibold">{WEEKDAY_SHORT[a.weekday - 1]}</b> {a.startTime}–{a.endTime}</span>} />
+                        <WindowChip key={a.id} id={a.id} canEdit={canEdit} day={WEEKDAY_SHORT[a.weekday - 1]} start={a.startTime} end={a.endTime} from={branch.opensAt} to={branch.closesAt} />
                       ))}
                       {elsewhere.map((a) => (
                         <span key={a.id} className="inline-flex items-center gap-1 rounded-lg bg-gray-100 px-2.5 py-1 text-sm text-gray-500" title="В это время преподаватель занят в другом филиале">
@@ -117,7 +117,8 @@ export default async function RosterPage({ searchParams }: PageProps<"/dashboard
                               <Field label="С"><TimeInput name="startTime" required defaultValue={branch.opensAt} from={branch.opensAt} to={branch.closesAt} /></Field>
                               <Field label="До"><TimeInput name="endTime" required defaultValue={branch.closesAt} from={branch.opensAt} to={branch.closesAt} /></Field>
                             </div>
-                            <div><SubmitButton variant="secondary" size="sm">Добавить</SubmitButton></div>
+                            <p className="text-xs text-gray-500">Если на выбранный день часы уже заданы и пересекаются с новыми, новые их заменят.</p>
+                            <div><SubmitButton variant="secondary" size="sm">Сохранить часы</SubmitButton></div>
                           </ActionForm>
                         </details>
                         <span className="ml-auto" />

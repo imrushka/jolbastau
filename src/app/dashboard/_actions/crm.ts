@@ -45,7 +45,7 @@ export const connectWazzup = formAction(async (fd) => {
   await setSettings({ connectedAt: new Date().toISOString() });
 
   // Optional: lets Wazzup show who wrote a message. Not available with a Sidecar key — fine to skip.
-  const staff = await prisma.user.findMany({ where: { role: { in: ["ADMIN", "SALES"] } }, select: { id: true, name: true, email: true } });
+  const staff = await prisma.user.findMany({ where: { role: { in: ["ADMIN", "BRANCH_MANAGER", "SALES"] } }, select: { id: true, name: true, email: true } });
   await upsertUsers(apiKey, staff.map((u) => ({ id: u.id, name: (u.name ?? u.email ?? "Сотрудник").slice(0, 150) }))).catch(() => {});
 
   emit({ kind: "settings" });

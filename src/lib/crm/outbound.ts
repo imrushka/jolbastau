@@ -6,7 +6,8 @@ import { UserError } from "@/lib/lms/errors";
 import { emit } from "./bus";
 import { applyStatus } from "./inbound";
 import { acceptOnReply, lockContact } from "./leads";
-import { AMBIGUOUS_RETRY_MS, decideRetry, errorText, preview } from "./rules";
+import { AMBIGUOUS_RETRY_MS, decideRetry, errorText, preview, TEMPLATE_TEXT_MAX, templateText, windowOpen } from "./rules";
+import { universalTemplate } from "./templates";
 import { getSettings } from "./settings";
 import { sendMessage } from "./wazzup";
 
@@ -38,17 +39,25 @@ export interface NewMessage {
 /** Saves the message as QUEUED and starts sending. Resolves when Wazzup has answered (or a retry is scheduled). */
 export async function queueMessage(m: NewMessage): Promise<void> {
   if (!/^[A-Za-z0-9_-]{8,64}$/.test(m.id)) throw new UserError("Неверный идентификатор сообщения");
-  const text = m.text?.trim() || null;
+  let text = m.text?.trim() || null;
   if (!text && !m.contentUri) throw new UserError("Пустое сообщение");
   if (text && m.contentUri) throw new UserError("Текст и файл отправляются отдельными сообщениями");
   if (text && text.length > 4000) throw new UserError("Сообщение длиннее 4000 символов");
 
+  // Asked before the transaction: the answer is remembered, but the first lookup goes to Wazzup.
+  const template = await universalTemplate();
   const created = await prisma.$transaction(async (tx) => {
     const contact = await tx.contact.findUnique({ where: { id: m.contactId } });
     if (!contact) throw new UserError("Чат не найден");
     await lockContact(tx, `${contact.chatType}:${contact.chatId}`);
     if (await tx.message.findUnique({ where: { id: m.id }, select: { id: true } })) return null; // the browser repeated the request
     const now = new Date();
+    // Outside the 24-hour window only a template reaches the client: the text goes in the universal one, a file cannot.
+    if (template && contact.chatType === "whatsapp" && !windowOpen(contact.lastInboundAt, now)) {
+      if (m.contentUri) throw new UserError("Клиент не писал больше 24 часов — файл WhatsApp не доставит. Отправьте текст: он уйдёт шаблоном, а файл — когда клиент ответит.");
+      text = templateText(text ?? "");
+      if (text.length > TEMPLATE_TEXT_MAX) throw new UserError(`Клиент не писал больше 24 часов — сообщение уйдёт шаблоном, а в нём помещается до ${TEMPLATE_TEXT_MAX} символов (сейчас ${text.length}).`);
+    }
     const type = m.type ?? "text";
     await tx.message.create({
       data: { id: m.id, contactId: contact.id, out: true, type, text, contentUri: m.contentUri ?? null, fileName: m.fileName ?? null, status: "QUEUED", authorId: m.authorId, sentAt: now },
@@ -101,12 +110,14 @@ export async function attemptSend(id: string): Promise<void> {
     return finish(id, before.contactId, before.sentAt, { status: "FAILED", errorCode: "NOT_CONNECTED", errorText: "Wazzup не подключён — сообщение не отправлено", nextAttemptAt: null, ambiguousAt: null });
   }
 
+  // No message from the client in the last 24 hours: WhatsApp Business delivers a template only.
+  const template = !before.contentUri && before.contact.chatType === "whatsapp" && !windowOpen(before.contact.lastInboundAt, now) ? await universalTemplate() : null;
   const outcome = await sendMessage(settings.apiKey, {
     channelId: settings.channelId,
     chatType: before.contact.chatType,
     chatId: before.contact.chatId,
     crmMessageId: id,
-    ...(before.contentUri ? { contentUri: before.contentUri } : { text: before.text ?? "" }),
+    ...(before.contentUri ? { contentUri: before.contentUri } : template ? { templateId: template.guid, templateValues: [templateText(before.text ?? "")] } : { text: before.text ?? "" }),
   });
 
   if (outcome.kind === "ok") {

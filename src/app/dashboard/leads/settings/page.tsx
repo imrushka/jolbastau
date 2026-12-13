@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { requireSection } from "@/lib/lms/access";
 import { fmtDateTime } from "@/lib/lms/time";
 import { getSettings, siteUrl } from "@/lib/crm/settings";
+import { universalTemplate } from "@/lib/crm/templates";
 import { getWebhooks, listChannels, type WazzupChannel } from "@/lib/crm/wazzup";
 import { formatPhone } from "@/lib/crm/phone";
 import { addReason, addStage, connectWazzup, deleteReason, deleteStage, disconnectWazzup, moveStage, simulateInbound, updateReason, updateStage } from "../../_actions/crm";
@@ -53,6 +54,7 @@ export default async function LeadsSettingsPage() {
     }
   }
   const open = stages.filter((s) => s.kind === "OPEN");
+  const template = connected ? await universalTemplate() : null;
 
   return (
     <>
@@ -64,6 +66,11 @@ export default async function LeadsSettingsPage() {
               <div className="mb-4 rounded-xl bg-gray-50 px-4 py-3 text-sm">
                 <p><span className="text-gray-500">Номер:</span> <span className="font-medium">{formatPhone(settings.channelPhone)}</span></p>
                 {live && <p className={live.ok ? "text-emerald-700" : "font-medium text-amber-700"}>{live.note}</p>}
+                <p className="mt-1 text-gray-600">
+                  {template
+                    ? <>Клиентам, которые молчат больше 24 часов, текст уходит платным шаблоном «{template.title}» и доходит.</>
+                    : <>Одобренного универсального шаблона в Wazzup нет: клиенту, который молчит больше 24 часов, сообщение не дойдёт.</>}
+                </p>
                 <p className="text-gray-500">Последнее сообщение от клиента: {lastInbound ? fmtDateTime(lastInbound.sentAt) : "ещё не было"}</p>
                 {(failed > 0 || queued > 0 || stuckEvents > 0) && (
                   <p className="mt-1 font-medium text-red-700">

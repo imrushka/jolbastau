@@ -1,5 +1,5 @@
 // Thin client for the Wazzup API v3 (https://wazzup24.ru/help/api-ru/).
-import type { SendOutcome } from "./rules";
+import type { SendOutcome, WabaTemplate } from "./rules";
 
 const BASE = () => (process.env.WAZZUP_API_URL ?? "https://api.wazzup24.com").replace(/\/+$/, "");
 
@@ -39,6 +39,9 @@ export const setWebhooks = (apiKey: string, webhooksUri: string) =>
     subscriptions: { messagesAndStatuses: true, contactsAndDealsCreation: false, channelsUpdates: true, templateStatus: false },
   });
 
+/** WhatsApp Business templates of the account, Wazzup's universal ones included. */
+export const listTemplates = (apiKey: string) => call<WabaTemplate[]>(apiKey, "GET", "/v3/templates/whatsapp?limit=100");
+
 export const upsertUsers = (apiKey: string, users: { id: string; name: string }[]) => call<unknown>(apiKey, "POST", "/v3/users", users);
 
 /**
@@ -65,6 +68,9 @@ export interface OutgoingMessage {
   crmMessageId: string;
   text?: string;
   contentUri?: string;
+  /** WhatsApp Business template (its guid) with the values of its variables, sent in place of `text`. */
+  templateId?: string;
+  templateValues?: string[];
 }
 
 const NOT_SENT_CODES = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT", "ENETUNREACH", "EHOSTUNREACH"]);

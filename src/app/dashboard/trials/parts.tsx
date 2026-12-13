@@ -3,10 +3,12 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
-import { deleteAvailability } from "../_actions/roster";
+import { Pencil } from "lucide-react";
+import { deleteAvailability, updateAvailability } from "../_actions/roster";
 import { cancelTrialAction, handOverAction, setTrialTeacherAction, trialTeachers, undoTrialAction } from "../_actions/trials";
 import { CANCEL_REASONS, canReschedule, type TrialState } from "@/lib/lms/trial-rules";
-import { Select } from "../_ui/controls";
+import { Select, TimeInput } from "../_ui/controls";
+import { Field } from "../_ui/ui";
 import { toast } from "../_ui/toast";
 import { TrialDialog, TrialPicker, type PickedSlot } from "../_ui/trial-dialog";
 
@@ -147,20 +149,74 @@ export function HandOverButton({ teacherId, branchId, count }: { teacherId: stri
   );
 }
 
-/** One weekly window of a teacher. Removing it is refused while a booked trial depends on it — the reason comes as a toast. */
-export function WindowChip({ id, label, canEdit }: { id: string; label: React.ReactNode; canEdit: boolean }) {
+/** One weekly window of a teacher. A tap on the hours opens them for editing; ✕ removes the window. */
+export function WindowChip({ id, day, start, end, from, to, canEdit }: { id: string; day: string; start: string; end: string; from: string; to: string; canEdit: boolean }) {
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const failed = { error: "Нет связи с сервером" };
+
+  const save = async (startTime: string, endTime: string, undoable: boolean) => {
+    const fd = new FormData();
+    fd.set("id", id);
+    fd.set("startTime", startTime);
+    fd.set("endTime", endTime);
+    setBusy(true);
+    const r = await updateAvailability(null, fd).catch(() => failed);
+    setBusy(false);
+    if (r?.error) return toast(r.error, { tone: "error", ms: 12000 });
+    setEditing(false);
+    if (startTime === start && endTime === end) return;
+    toast(`${day}: ${startTime}–${endTime}`, {
+      undo: undoable
+        ? async () => {
+            const b = new FormData();
+            b.set("id", id);
+            b.set("startTime", start);
+            b.set("endTime", end);
+            const u = await updateAvailability(null, b).catch(() => failed);
+            return u?.error ? { error: u.error } : { text: `${day}: снова ${start}–${end}` };
+          }
+        : undefined,
+    });
+  };
   const remove = async () => {
     setBusy(true);
     const fd = new FormData();
     fd.set("id", id);
-    const r = await deleteAvailability(null, fd).catch(() => ({ error: "Нет связи с сервером" }));
+    const r = await deleteAvailability(null, fd).catch(() => failed);
     setBusy(false);
     if (r?.error) toast(r.error, { tone: "error", ms: 12000 });
   };
+
+  if (editing) {
+    return (
+      <form
+        className={`flex basis-full flex-wrap items-end gap-3 rounded-xl bg-emerald-50 p-3 ring-1 ring-emerald-200 ${busy ? "opacity-60" : ""}`}
+        onSubmit={(e) => {
+          e.preventDefault();
+          const fd = new FormData(e.currentTarget);
+          void save(String(fd.get("startTime") ?? ""), String(fd.get("endTime") ?? ""), true);
+        }}
+      >
+        <b className="self-center text-sm font-semibold text-emerald-900">{day}</b>
+        <div className="grid w-72 max-w-full grid-cols-2 gap-2">
+          <Field label="С"><TimeInput name="startTime" required defaultValue={start} from={from} to={to} /></Field>
+          <Field label="До"><TimeInput name="endTime" required defaultValue={end} from={from} to={to} /></Field>
+        </div>
+        <button type="submit" disabled={busy} className="rounded-lg bg-gray-900 px-3 py-2 text-sm font-medium text-white hover:bg-gray-700">Сохранить</button>
+        <button type="button" onClick={() => setEditing(false)} className="rounded-lg px-3 py-2 text-sm font-medium text-gray-600 hover:text-gray-900">Отмена</button>
+      </form>
+    );
+  }
+  const label = <span data-window={`${day} ${start}–${end}`}><b className="font-semibold">{day}</b> {start}–{end}</span>;
   return (
     <span className={`inline-flex items-center gap-1 rounded-lg bg-emerald-50 py-1 pl-2.5 text-sm text-emerald-900 ring-1 ring-emerald-200 ${canEdit ? "pr-1" : "pr-2.5"} ${busy ? "opacity-50" : ""}`}>
-      {label}
+      {canEdit ? (
+        <button type="button" onClick={() => setEditing(true)} title="Изменить часы" className="inline-flex items-center gap-1.5 rounded-md hover:underline [@media(pointer:coarse)]:py-1">
+          {label}
+          <Pencil size={12} className="text-emerald-600" aria-hidden />
+        </button>
+      ) : label}
       {canEdit && <button type="button" disabled={busy} onClick={() => void remove()} aria-label="Убрать окно" className="flex h-6 w-6 items-center justify-center rounded-md text-emerald-700 hover:bg-emerald-200 hover:text-red-700 [@media(pointer:coarse)]:h-8 [@media(pointer:coarse)]:w-8">✕</button>}
     </span>
   );

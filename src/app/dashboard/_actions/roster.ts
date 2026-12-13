@@ -97,19 +97,48 @@ export const addAvailability = formAction(async (fd) => {
   const closed = weekdays.filter((d) => !branch.workDays.includes(d));
   if (closed.length) throw new UserError(`Филиал не работает: ${closed.map((d) => WEEKDAY_SHORT[d - 1]).join(", ")}`);
 
-  await prisma.$transaction(async (tx) => {
-    // A person is in one place at a time: windows may not overlap, in this branch or any other.
+  let replaced = 0;
+  await scheduleTx(async (tx) => {
+    // A person is in one place at a time: windows may not overlap. Hours of this branch on the same day are replaced by the new ones.
     const existing = await tx.teacherAvailability.findMany({ where: { teacherId, weekday: { in: weekdays } }, include: { branch: { select: { name: true } } } });
-    const clash = existing.find((w) => timeToMinutes(w.startTime) < e && s < timeToMinutes(w.endTime));
-    if (clash) {
-      throw new UserError(`${WEEKDAY_SHORT[clash.weekday - 1]} ${clash.startTime}–${clash.endTime} уже занято графиком${clash.branchId === branchId ? "" : ` в филиале «${clash.branch.name}»`} — окна не могут пересекаться`);
-    }
+    const clashes = existing.filter((w) => timeToMinutes(w.startTime) < e && s < timeToMinutes(w.endTime));
+    const foreign = clashes.find((w) => w.branchId !== branchId);
+    if (foreign) throw new UserError(`${WEEKDAY_SHORT[foreign.weekday - 1]} ${foreign.startTime}–${foreign.endTime} уже занято графиком в филиале «${foreign.branch.name}» — человек не может быть в двух местах`);
     await join(tx, teacherId, branchId);
+    if (clashes.length) await tx.teacherAvailability.deleteMany({ where: { id: { in: clashes.map((w) => w.id) } } });
     await tx.teacherAvailability.createMany({ data: weekdays.map((weekday) => ({ teacherId, branchId, weekday, startTime, endTime })) });
-    await logChange(tx, { branchId, authorId: viewer.id, summary: `График: ${teacher.name} — ${weekdays.map((d) => WEEKDAY_SHORT[d - 1]).join(", ")} ${startTime}–${endTime}` });
+    // Shorter hours may leave a booked trial without its teacher.
+    if (clashes.length) await assertTrialsCovered(tx, { teacherId, branchId });
+    replaced = clashes.length;
+    await logChange(tx, { branchId, authorId: viewer.id, summary: `График: ${teacher.name} — ${weekdays.map((d) => WEEKDAY_SHORT[d - 1]).join(", ")} ${startTime}–${endTime}${clashes.length ? " (прежние часы заменены)" : ""}` });
   });
   refresh();
-  return { message: "График обновлён" };
+  return { message: replaced ? "Часы заменены" : "График обновлён" };
+});
+
+/** Changes the hours of one window. Refused while a booked trial would be left outside it. */
+export const updateAvailability = formAction(async (fd) => {
+  const viewer = await requireRole("ADMIN", "BRANCH_MANAGER");
+  const w = await prisma.teacherAvailability.findUniqueOrThrow({ where: { id: req(fd, "id", "id") }, include: { teacher: { select: { name: true } }, branch: true } });
+  assertBranch(viewer, w.branchId);
+  const startTime = time(fd, "startTime", "С");
+  const endTime = time(fd, "endTime", "До");
+  const s = timeToMinutes(startTime);
+  const e = timeToMinutes(endTime);
+  if (s % SLOT_MIN || e % SLOT_MIN) throw new UserError("Время — с шагом 30 минут (:00 или :30)");
+  if (e <= s) throw new UserError("«До» должно быть позже «С»");
+  if (s < timeToMinutes(w.branch.opensAt) || e > timeToMinutes(w.branch.closesAt)) throw new UserError(`Филиал работает ${w.branch.opensAt}–${w.branch.closesAt}`);
+  if (startTime === w.startTime && endTime === w.endTime) return null;
+  await scheduleTx(async (tx) => {
+    const others = await tx.teacherAvailability.findMany({ where: { teacherId: w.teacherId, weekday: w.weekday, id: { not: w.id } }, include: { branch: { select: { name: true } } } });
+    const clash = others.find((o) => timeToMinutes(o.startTime) < e && s < timeToMinutes(o.endTime));
+    if (clash) throw new UserError(`${WEEKDAY_SHORT[clash.weekday - 1]} ${clash.startTime}–${clash.endTime} уже занято графиком${clash.branchId === w.branchId ? "" : ` в филиале «${clash.branch.name}»`} — окна не должны пересекаться`);
+    await tx.teacherAvailability.update({ where: { id: w.id }, data: { startTime, endTime } });
+    await assertTrialsCovered(tx, { teacherId: w.teacherId, branchId: w.branchId });
+    await logChange(tx, { branchId: w.branchId, authorId: viewer.id, summary: `График: ${w.teacher.name} — ${WEEKDAY_SHORT[w.weekday - 1]} ${w.startTime}–${w.endTime} → ${startTime}–${endTime}` });
+  });
+  refresh();
+  return null;
 });
 
 /** Removes one window. Refused while a booked trial depends on it. */

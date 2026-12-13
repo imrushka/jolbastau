@@ -183,7 +183,7 @@ export function LeadPanel({ leadId, onClose, onOpenLead, onGone }: { leadId: str
           key={data.contact.id}
           draftKey={data.contact.id}
           disabledReason={data.connected ? null : "Wazzup ещё не подключён — сообщения в WhatsApp не отправляются. Подключите его в настройках раздела «Лиды»."}
-          warning={windowOpen ? null : data.contact.lastInboundAt ? "Клиент не писал больше 24 часов. WhatsApp Business доставит обычное сообщение, только если клиент напишет первым." : "Клиент ещё не писал вам. WhatsApp Business не доставляет обычные сообщения первым — нужен шаблон или сообщение от клиента."}
+          warning={windowOpen ? null : meta.template ? `${data.contact.lastInboundAt ? "Клиент не писал больше 24 часов" : "Клиент ещё не писал вам"}. Сообщение уйдёт платным шаблоном WhatsApp и дойдёт: только текст, одним абзацем, до 1000 символов. Файлы — после ответа клиента.` : data.contact.lastInboundAt ? "Клиент не писал больше 24 часов. WhatsApp Business доставит обычное сообщение, только если клиент напишет первым." : "Клиент ещё не писал вам. WhatsApp Business не доставляет обычные сообщения первым — нужен шаблон или сообщение от клиента."}
           onSend={(text) => send({ text })}
           onFile={async (file) => {
             const form = new FormData();
