@@ -555,6 +555,7 @@ function Info({ data, meta, patch, act, onOpenLead, onClose, onGone, error }: {
         </div>
       )}
 
+      {meta.admin && (
       <div className="mt-auto px-4 py-3">
         <button
           type="button"
@@ -568,6 +569,7 @@ function Info({ data, meta, patch, act, onOpenLead, onClose, onGone, error }: {
           {armed ? (data.otherLeads.length ? "Точно удалить сделку? Нажмите ещё раз" : "Удалить сделку вместе с перепиской? Нажмите ещё раз") : "Удалить сделку"}
         </button>
       </div>
+      )}
     </aside>
   );
 }

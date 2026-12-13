@@ -19,7 +19,7 @@ const STATE: Record<string, string> = {
 const KIND: Record<string, string> = { INBOX: "новые чаты", WON: "успех", LOST: "отказ" };
 
 export default async function LeadsSettingsPage() {
-  await requireSection("leads");
+  await requireSection("leadsAdmin");
   const settings = await getSettings();
   const connected = !!(settings.apiKey && settings.channelId);
   const dayAgo = new Date(new Date().getTime() - 86400_000);

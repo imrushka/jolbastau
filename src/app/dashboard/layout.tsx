@@ -1,7 +1,7 @@
 import { Inter } from "next/font/google";
 import { redirect } from "next/navigation";
 import { signOut } from "@/auth";
-import { canSee, getViewer, ROLE_LABEL, type Section } from "@/lib/lms/access";
+import { canSee, getViewer, ROLE_LABEL } from "@/lib/lms/access";
 import { prisma } from "@/lib/prisma";
 import { Main } from "./_ui/main";
 import { Nav, type NavItem } from "./_ui/nav";
@@ -12,7 +12,7 @@ const inter = Inter({ subsets: ["latin", "cyrillic"], display: "swap" });
 
 export const metadata = { title: "Панель", robots: { index: false, follow: false } };
 
-const NAV: { key: Section; href: string; label: string }[] = [
+const NAV: NavItem[] = [
   { key: "dashboard", href: "/dashboard", label: "Дашборд" },
   { key: "leads", href: "/dashboard/leads", label: "Лиды" },
   { key: "sales", href: "/dashboard/sales", label: "Продажи" },

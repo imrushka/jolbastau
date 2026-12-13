@@ -15,6 +15,8 @@ import { ATTENDANCE_LABEL, Badge, Card, Field, inputCls, LESSON_TYPE_LABEL, LESS
 import { StudentFields } from "../fields";
 
 const DRIVING_BOOKING = false;
+/** The refund-of-hours form is switched off for now; refunds already recorded stay visible. */
+const REFUND_FORM = false;
 
 export default async function StudentPage({ params }: PageProps<"/dashboard/students/[id]">) {
   const { id } = await params;
@@ -227,7 +229,9 @@ export default async function StudentPage({ params }: PageProps<"/dashboard/stud
             )}
           </Card>
 
-          <Card title="Возврат неиспользованных часов">
+          {(REFUND_FORM || student.refunds.length > 0) && (
+          <Card title={REFUND_FORM ? "Возврат неиспользованных часов" : "Возвраты"}>
+            {REFUND_FORM && (
             <ActionForm action={createRefund} resetOnSuccess>
               <input type="hidden" name="studentId" value={student.id} />
               <div className="grid grid-cols-2 gap-3">
@@ -242,8 +246,9 @@ export default async function StudentPage({ params }: PageProps<"/dashboard/stud
               <Field label="Причина"><input name="reason" className={inputCls} /></Field>
               <div><SubmitButton variant="secondary">Оформить возврат</SubmitButton></div>
             </ActionForm>
+            )}
             {student.refunds.length > 0 && (
-              <ul className="mt-4 divide-y divide-gray-100 border-t border-gray-100 text-sm">
+              <ul className={`divide-y divide-gray-100 text-sm ${REFUND_FORM ? "mt-4 border-t border-gray-100" : ""}`}>
                 {student.refunds.map((r) => (
                   <li key={r.id} className="py-2">
                     <p className="font-medium">−{fmtMoney(r.amount)}</p>
@@ -257,6 +262,7 @@ export default async function StudentPage({ params }: PageProps<"/dashboard/stud
               </ul>
             )}
           </Card>
+          )}
         </div>
       </div>
     </>

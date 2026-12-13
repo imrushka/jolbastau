@@ -89,7 +89,7 @@ export async function getBoard(q: string, me: { id: string; name: string }): Pro
     prisma.leadStage.findMany({ orderBy: { position: "asc" } }),
     prisma.lead.groupBy({ by: ["stageId"], where, _count: { _all: true }, _sum: { budget: true } }),
     prisma.lossReason.findMany({ where: { archived: false }, orderBy: { position: "asc" }, select: { id: true, name: true } }),
-    prisma.user.findMany({ where: { role: { in: ["ADMIN", "SALES"] } }, orderBy: { name: "asc" }, select: { id: true, name: true, email: true } }),
+    prisma.user.findMany({ where: { role: { in: ["ADMIN", "BRANCH_MANAGER", "SALES"] } }, orderBy: { name: "asc" }, select: { id: true, name: true, email: true } }),
   ]);
   const [lists, returned] = await Promise.all([Promise.all(stages.map((s) => stageLeads(s.id, q))), returnedCards(q)]);
   const byStage = new Map(totals.map((t) => [t.stageId, t]));

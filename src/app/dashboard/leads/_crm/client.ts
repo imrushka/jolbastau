@@ -80,6 +80,8 @@ export interface Meta {
   reasons: { id: string; name: string }[];
   users: { id: string; name: string }[];
   me: { id: string; name: string };
+  /** The viewer may open the settings and the statistics, and delete deals. */
+  admin: boolean;
   connected: boolean;
 }
 

@@ -47,7 +47,9 @@ export const ROLE_LABEL: Record<Role, string> = {
 export const SECTION_ROLES = {
   dashboard: ["ADMIN", "BRANCH_MANAGER", "SALES", "TEACHER", "STUDENT"],
   // CRM: funnel and WhatsApp chats. Admin only for now; sales managers are added later.
-  leads: ["ADMIN"],
+  leads: ["ADMIN", "BRANCH_MANAGER", "SALES"],
+  /** Inside «Лиды»: the WhatsApp connection, stages, loss reasons and the statistics. */
+  leadsAdmin: ["ADMIN"],
   sales: ["ADMIN", "BRANCH_MANAGER", "SALES"],
   // Trial lessons: the list, booking, and the teachers' roster (sales managers see the roster, others edit it).
   trials: ["ADMIN", "BRANCH_MANAGER", "SALES"],

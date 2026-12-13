@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { UserError } from "@/lib/lms/errors";
+import { AccessError, canSee } from "@/lib/lms/access";
 import { body, route } from "@/lib/crm/api";
 import { emit } from "@/lib/crm/bus";
 import { logEvent, moveLead } from "@/lib/crm/leads";
@@ -76,7 +77,8 @@ export const PATCH = route<P>(async (req, viewer, { id }) => {
 });
 
 /** Deleting the client's only deal also removes the client and the stored chat. */
-export const DELETE = route<P>(async (_req, _viewer, { id }) => {
+export const DELETE = route<P>(async (_req, viewer, { id }) => {
+  if (!canSee(viewer, "leadsAdmin")) throw new AccessError("Удалять сделки может только главный администратор");
   await prisma.$transaction(async (tx) => {
     const lead = await tx.lead.findUnique({ where: { id }, select: { contactId: true } });
     if (!lead) return;

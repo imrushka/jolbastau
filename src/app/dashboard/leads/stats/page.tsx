@@ -13,7 +13,7 @@ const td = "whitespace-nowrap px-3 py-2";
 
 /** How fast chats get an answer, how many deals become a sale, how many trial visitors buy. */
 export default async function LeadStatsPage({ searchParams }: PageProps<"/dashboard/leads/stats">) {
-  await requireSection("leads");
+  await requireSection("leadsAdmin");
   const sp = await searchParams;
   const period = PERIODS.find(([k]) => k === sp.days)?.[0] ?? "30";
   const now = new Date();
