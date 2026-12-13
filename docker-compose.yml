@@ -22,6 +22,23 @@ services:
     networks:
       - internal
 
+  # Play copy of the site at its own address: same image, its own database and files.
+  # SANDBOX=1 (in .env.sandbox) keeps it from ever calling WhatsApp. Started only when named:
+  #   docker compose up -d --no-build app sandbox
+  sandbox:
+    image: repo-app:latest
+    profiles: ["sandbox"]
+    restart: unless-stopped
+    env_file:
+      - path: .env.sandbox
+        required: false
+    depends_on:
+      - db
+    volumes:
+      - sandbox_media:/data
+    networks:
+      - internal
+
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
@@ -38,6 +55,7 @@ services:
 volumes:
   db_data:
   media_data:
+  sandbox_media:
   caddy_data:
   caddy_config:
 

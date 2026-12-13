@@ -1,3 +1,9 @@
 jolbastau.com, www.jolbastau.com {
 	reverse_proxy app:3000
 }
+
+# Play copy (see the sandbox service in docker-compose.yml); kept out of search engines.
+sandbox.194-32-140-65.sslip.io {
+	header X-Robots-Tag "noindex, nofollow"
+	reverse_proxy sandbox:3000
+}

@@ -3,6 +3,23 @@ import type { SendOutcome, WabaTemplate } from "./rules";
 
 const BASE = () => (process.env.WAZZUP_API_URL ?? "https://api.wazzup24.com").replace(/\/+$/, "");
 
+/**
+ * The sandbox copy of the site (SANDBOX=1) holds real clients' phone numbers, so it never talks to
+ * Wazzup at all: every call is answered here and a "sent" message goes nowhere.
+ */
+export const SANDBOX = () => process.env.SANDBOX === "1";
+const SANDBOX_CHANNEL = "sandbox";
+
+function sandboxCall(method: string, path: string): unknown {
+  if (path.startsWith("/v3/channels")) return [{ channelId: SANDBOX_CHANNEL, transport: "wapi", plainId: "70000000000", state: "active" }];
+  if (path.startsWith("/v3/webhooks") && method === "GET") return { webhooksUri: `${(process.env.AUTH_URL ?? "").replace(/\/+$/, "")}/api/wazzup/webhook` };
+  if (path.startsWith("/v3/templates")) {
+    return [{ templateGuid: "sandbox-universal", title: "Универсальный шаблон (песочница)", status: "approved", channels: [SANDBOX_CHANNEL], isTrickyTemplate: true, components: [{ type: "BODY", text: "{{1}}" }] }];
+  }
+  if (path.startsWith("/v3/iframe")) throw new WazzupError(400, "SANDBOX", "В песочнице нет окна переписки Wazzup");
+  return {};
+}
+
 export class WazzupError extends Error {
   constructor(public status: number, public code: string, message: string) {
     super(message);
@@ -10,6 +27,7 @@ export class WazzupError extends Error {
 }
 
 async function call<T>(apiKey: string, method: string, path: string, body?: unknown): Promise<T> {
+  if (SANDBOX()) return sandboxCall(method, path) as T;
   const res = await fetch(`${BASE()}${path}`, {
     method,
     headers: { Authorization: `Bearer ${apiKey}`, ...(body !== undefined ? { "Content-Type": "application/json" } : {}) },
@@ -80,6 +98,8 @@ const NOT_SENT_CODES = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_E
  * ok / rejected by Wazzup / certainly not sent / unknown (timeout, 5xx).
  */
 export async function sendMessage(apiKey: string, m: OutgoingMessage): Promise<SendOutcome> {
+  // Accepted and dropped: nothing leaves the sandbox.
+  if (SANDBOX()) return { kind: "ok", wazzupId: `sandbox-${m.crmMessageId}` };
   let res: Response;
   try {
     res = await fetch(`${BASE()}/v3/message`, {

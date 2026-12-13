@@ -32,11 +32,12 @@ export default async function DashboardLayout({ children }: { children: React.Re
 
   const branch = viewer.branchId ? await prisma.branch.findUnique({ where: { id: viewer.branchId }, select: { name: true } }) : null;
   const items: NavItem[] = NAV.filter((n) => canSee(viewer, n.key));
+  const sandbox = process.env.SANDBOX === "1";
 
   return (
     <div data-app className={`${inter.className} flex min-h-screen bg-gray-50 text-gray-900`}>
       <aside className="sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-gray-200 bg-white px-3 py-5 md:flex">
-        <p className="px-3 text-lg font-bold tracking-tight">Jol Bastau</p>
+        <p className="px-3 text-lg font-bold tracking-tight">Jol Bastau{sandbox && <span className="ml-2 rounded-full bg-amber-400 px-2 py-0.5 align-middle text-[11px] font-semibold text-amber-950">песочница</span>}</p>
         <p className="mb-6 px-3 text-xs text-gray-500">Автошкола · LMS</p>
         <Nav items={items} />
         <div className="mt-auto border-t border-gray-100 px-3 pt-4">
@@ -58,6 +59,11 @@ export default async function DashboardLayout({ children }: { children: React.Re
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
+        {sandbox && (
+          <p className="bg-amber-400 px-4 py-1.5 text-center text-xs font-semibold text-amber-950">
+            Песочница: копия данных для проб. Сообщения клиентам отсюда не уходят, на рабочий сайт ничего не попадает.
+          </p>
+        )}
         {/* Compact top nav for narrow screens */}
         <div className="border-b border-gray-200 bg-white px-4 py-3 md:hidden">
           <div className="mb-2 flex items-center justify-between"><p className="font-bold">Jol Bastau</p><ThemeToggle compact /></div>
