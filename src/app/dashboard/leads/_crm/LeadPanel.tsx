@@ -187,7 +187,7 @@ export function LeadPanel({ leadId, onClose, onOpenLead, onGone }: { leadId: str
           warning={windowOpen ? null : meta.template ? (
             <>
               <p>{data.contact.lastInboundAt ? "Клиент не писал больше 24 часов" : "Клиент ещё не писал вам"}. Сообщение уйдёт платным шаблоном WhatsApp и дойдёт: только текст, одним абзацем, до 1000 символов. Файлы — после ответа клиента.</p>
-              <p className="mt-1 font-semibold">Каждое такое сообщение стоит компании {TEMPLATE_PRICE_TG} ₸. Пишите коротко и всё в одном сообщении — после ответа клиента переписка снова бесплатная.</p>
+              <p className="mt-1 font-semibold">Каждое такое сообщение стоит компании {TEMPLATE_PRICE_TG} ₸. После ответа клиента переписка снова бесплатная.</p>
             </>
           ) : data.contact.lastInboundAt ? "Клиент не писал больше 24 часов. WhatsApp Business доставит обычное сообщение, только если клиент напишет первым." : "Клиент ещё не писал вам. WhatsApp Business не доставляет обычные сообщения первым — нужен шаблон или сообщение от клиента."}
           onSend={(text) => send({ text })}
