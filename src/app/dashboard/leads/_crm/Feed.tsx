@@ -214,7 +214,7 @@ export function Composer({
   draftKey: string;
   /** Set when WhatsApp sending is impossible (not connected): the chat tab still shows, with this explanation. */
   disabledReason?: string | null;
-  warning?: string | null;
+  warning?: React.ReactNode;
   onSend: (text: string) => void;
   onFile: (file: File) => Promise<void>;
   onNote: (text: string) => Promise<void>;
@@ -308,7 +308,7 @@ export function Composer({
         {tab("note", "Примечание", StickyNote)}
         {tab("task", "Задача", ListTodo)}
       </div>
-      {mode === "chat" && warning && !disabledReason && <p className="mb-2 rounded-lg bg-amber-50 px-3 py-1.5 text-xs text-amber-800">{warning}</p>}
+      {mode === "chat" && warning && !disabledReason && <div className="mb-2 rounded-lg bg-amber-50 px-3 py-1.5 text-xs text-amber-800">{warning}</div>}
       {chatOff && <p className="mb-2 rounded-lg bg-red-50 px-3 py-1.5 text-xs text-red-700">{disabledReason}</p>}
       {mode === "task" && (
         <div className="mb-2 flex flex-wrap items-center gap-1.5 text-xs">

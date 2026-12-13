@@ -7,6 +7,7 @@ import type { LeadFullDTO, LeadTaskDTO, MessageDTO } from "@/lib/crm/dto";
 import { api, fmtDateTime, fmtPhone, money, newId, useLive, useMeta, useNow, type Meta } from "./client";
 import { cancelTrialAction, undoTrialAction } from "../../_actions/trials";
 import { CANCEL_REASONS, canReschedule, TRIAL_STAGE } from "@/lib/lms/trial-rules";
+import { TEMPLATE_PRICE_TG } from "@/lib/crm/rules";
 import { Select } from "../../_ui/controls";
 import { toast } from "../../_ui/toast";
 import { TrialPatch } from "../../_ui/trial-bits";
@@ -183,7 +184,12 @@ export function LeadPanel({ leadId, onClose, onOpenLead, onGone }: { leadId: str
           key={data.contact.id}
           draftKey={data.contact.id}
           disabledReason={data.connected ? null : "Wazzup ещё не подключён — сообщения в WhatsApp не отправляются. Подключите его в настройках раздела «Лиды»."}
-          warning={windowOpen ? null : meta.template ? `${data.contact.lastInboundAt ? "Клиент не писал больше 24 часов" : "Клиент ещё не писал вам"}. Сообщение уйдёт платным шаблоном WhatsApp и дойдёт: только текст, одним абзацем, до 1000 символов. Файлы — после ответа клиента.` : data.contact.lastInboundAt ? "Клиент не писал больше 24 часов. WhatsApp Business доставит обычное сообщение, только если клиент напишет первым." : "Клиент ещё не писал вам. WhatsApp Business не доставляет обычные сообщения первым — нужен шаблон или сообщение от клиента."}
+          warning={windowOpen ? null : meta.template ? (
+            <>
+              <p>{data.contact.lastInboundAt ? "Клиент не писал больше 24 часов" : "Клиент ещё не писал вам"}. Сообщение уйдёт платным шаблоном WhatsApp и дойдёт: только текст, одним абзацем, до 1000 символов. Файлы — после ответа клиента.</p>
+              <p className="mt-1 font-semibold">Каждое такое сообщение стоит компании {TEMPLATE_PRICE_TG} ₸. Пишите коротко и всё в одном сообщении — после ответа клиента переписка снова бесплатная.</p>
+            </>
+          ) : data.contact.lastInboundAt ? "Клиент не писал больше 24 часов. WhatsApp Business доставит обычное сообщение, только если клиент напишет первым." : "Клиент ещё не писал вам. WhatsApp Business не доставляет обычные сообщения первым — нужен шаблон или сообщение от клиента."}
           onSend={(text) => send({ text })}
           onFile={async (file) => {
             const form = new FormData();

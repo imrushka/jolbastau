@@ -55,6 +55,9 @@ export function windowOpen(lastInboundAt: Date | null | undefined, now: Date): b
 /** Longest text a universal template carries: Meta allows 1024 characters for the whole body, filler included. */
 export const TEMPLATE_TEXT_MAX = 1000;
 
+/** What one template message outside the 24-hour window costs the school, in tenge (shown to the manager). */
+export const TEMPLATE_PRICE_TG = 55;
+
 /** A template variable is one paragraph: no line breaks, tabs or runs of spaces. */
 export function templateText(text: string): string {
   return text.replace(/\s+/g, " ").trim();
