@@ -11,7 +11,7 @@ import { THEORY_COURSE_MIN } from "@/lib/lms/schedule";
 import { fmtDate, fmtMoney, parseLocal, todayLocal } from "@/lib/lms/time";
 import { bool, date, formAction, int, opt, req, str, UserError } from "./util";
 
-const METHODS = ["KASPI", "KASPI_RED", "CASH", "CARD", "OTHER"] as const;
+const METHODS = ["KASPI", "KASPI_RED", "CASH", "CARD", "LEGAL_ENTITY", "OTHER"] as const;
 const method = (fd: FormData) => METHODS.find((m) => m === str(fd, "payMethod")) ?? "KASPI";
 const pick = <T extends string>(list: readonly T[], v: string): T | null => list.find((x) => x === v) ?? null;
 

@@ -462,6 +462,8 @@ enum PaymentMethod {
   KASPI_RED
   CASH
   CARD
+  /// Bank transfer from a company on the client's behalf.
+  LEGAL_ENTITY
   OTHER
 }
 

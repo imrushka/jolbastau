@@ -154,7 +154,7 @@ export function orderState(o: { amount: number; cancelledAt: Date | string | nul
 
 export const ORDER_STATUS_LABEL: Record<OrderStatus, string> = { CANCELLED: "Отменён", UNPAID: "Не оплачен", PREPAID: "Предоплата", PAID: "Оплачен полностью" };
 export const MIN_PAYMENT = 1000;
-export const PAY_METHODS = [["KASPI", "Kaspi (перевод / QR)"], ["KASPI_RED", "Kaspi Red / рассрочка"], ["CASH", "Наличные"], ["CARD", "Карта"], ["OTHER", "Другое"]] as const;
+export const PAY_METHODS = [["KASPI", "Kaspi (перевод / QR)"], ["KASPI_RED", "Kaspi Red / рассрочка"], ["CASH", "Наличные"], ["CARD", "Карта"], ["LEGAL_ENTITY", "Оплачено через юр. лицо"], ["OTHER", "Другое"]] as const;
 
 export type CertStatus = "NONE" | "WAIT_PAYMENT" | "TO_LAUNCH" | "IN_PROGRESS" | "READY" | "RECEIVED";
 
