@@ -1,10 +1,12 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
-import { branchFilter, requireSection, type Viewer } from "@/lib/lms/access";
+import { branchFilter, requireSection, saleScope, type Viewer } from "@/lib/lms/access";
 import { getBalances } from "@/lib/lms/queries";
+import { loadPay } from "@/lib/lms/pay-data";
 import { hours, monthRange, workload } from "@/lib/lms/payroll";
 import { teacherWarning, TEACHER_WARNING_DAYS } from "@/lib/lms/schedule";
 import { addDays, fmtHours, fmtMoney, fmtRange, fmtTime, parseLocal, todayLocal } from "@/lib/lms/time";
+import { fmtSpan, PlanCard } from "./_ui/pay-bits";
 import { Badge, Card, LESSON_TYPE_LABEL, LESSON_TYPE_TONE, LinkButton, PageHeader, Stat } from "./_ui/ui";
 
 export default async function DashboardHome() {
@@ -17,7 +19,7 @@ export default async function DashboardHome() {
   const dayTo = parseLocal(addDays(today, 1), "00:00");
   const weekTo = parseLocal(addDays(today, 7), "00:00");
   const month = monthRange();
-  const salesScope = viewer.role === "SALES" ? { managerId: viewer.id } : scope;
+  const salesScope = viewer.role === "SALES" ? { managerId: viewer.id } : saleScope(viewer);
   const now = new Date();
   const twoWeeksAgo = new Date(now.getTime() - 14 * 864e5);
 
@@ -73,6 +75,11 @@ export default async function DashboardHome() {
     : [[], [], [], 0];
   const overbooked = groupsForCapacity.filter((g) => g._count.memberships > g.room.capacity);
 
+  // Staff see what they have earned: their share of sales, shifts and bonuses.
+  const pay = viewer.role === "BRANCH_MANAGER" || viewer.role === "SALES" ? await loadPay(viewer.id, month.key, today) : null;
+  const payWeek = pay?.month.weeks.find((w) => w.current) ?? null;
+  const monthName = month.label.replace(/\s*г\.$/, "");
+
   return (
     <>
       <PageHeader
@@ -96,6 +103,24 @@ export default async function DashboardHome() {
           hint={`${monthSales._count} платежей`}
         />
       </div>
+
+      {pay?.current && (
+        <div className="mb-6 grid gap-4 lg:grid-cols-3">
+          <Link href="/dashboard/pay" className="group rounded-2xl bg-gray-900 p-5 text-white transition-shadow hover:shadow-lg">
+            <p className="text-xs font-medium uppercase tracking-wide text-white/60">Мой доход · {monthName}</p>
+            <p className="mt-2 text-3xl font-semibold">{fmtMoney(pay.month.total)}</p>
+            <dl className="mt-3 grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm text-white/80">
+              <dt>Процент с продаж</dt><dd className="text-right tabular-nums">{fmtMoney(pay.month.commission)}</dd>
+              <dt>Смены · {fmtHours(pay.month.shiftMinutes)}</dt><dd className="text-right tabular-nums">{fmtMoney(pay.month.shiftPay)}</dd>
+              <dt>Бонусы за планы</dt><dd className="text-right tabular-nums">{fmtMoney(pay.month.weekBonuses + pay.month.bonus)}</dd>
+              {payWeek && <><dt className="mt-2 border-t border-white/15 pt-2 font-medium text-white">К выплате за неделю</dt><dd className="mt-2 border-t border-white/15 pt-2 text-right font-semibold tabular-nums text-white">{fmtMoney(payWeek.total)}</dd></>}
+            </dl>
+            <p className="mt-3 text-xs text-white/60 group-hover:text-white">Смены и подробности →</p>
+          </Link>
+          {payWeek && <PlanCard title="План недели" period={fmtSpan(payWeek.from, payWeek.to)} s={payWeek} />}
+          <PlanCard title="План месяца" period={monthName} s={pay.month} />
+        </div>
+      )}
 
       {manages && (noTeacherGroups.length > 0 || overdueCards.length > 0 || overbooked.length > 0 || openTasks > 0) && (
         <div className="mb-6 grid gap-4 lg:grid-cols-2">

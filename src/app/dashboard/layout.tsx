@@ -23,6 +23,7 @@ const NAV: NavItem[] = [
   { key: "teachers", href: "/dashboard/teachers", label: "Преподаватели" },
   { key: "branches", href: "/dashboard/branches", label: "Филиалы" },
   { key: "tasks", href: "/dashboard/tasks", label: "Задачи" },
+  { key: "pay", href: "/dashboard/pay", label: "Зарплата" },
   { key: "staff", href: "/dashboard/staff", label: "Сотрудники" },
 ];
 
