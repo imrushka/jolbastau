@@ -5,7 +5,7 @@ import { lockContact, logEvent, moveLead, startNewDeal } from "@/lib/crm/leads";
 import { normalizePhone } from "@/lib/crm/phone";
 import { UserError } from "./errors";
 import { MIN_PAYMENT, orderState, parsePrices, type PriceData } from "./pricing";
-import { fmtMoney } from "./time";
+import { fmtDate, fmtMoney } from "./time";
 
 type Tx = Prisma.TransactionClient;
 type Db = Tx | typeof import("@/lib/prisma").prisma;
@@ -119,7 +119,7 @@ export async function syncLead(tx: Tx, saleId: string, authorId: string | null):
   return lead.id;
 }
 
-export async function recordPayment(tx: Tx, o: { saleId: string; amount: number; method: PaymentMethod; note?: string | null; authorId: string }) {
+export async function recordPayment(tx: Tx, o: { saleId: string; amount: number; method: PaymentMethod; note?: string | null; authorId: string; /** When the money was really paid, for payments entered afterwards. */ at?: Date | null }) {
   await lockSale(tx, o.saleId);
   const sale = await tx.sale.findUnique({ where: { id: o.saleId }, include: { payments: true } });
   if (!sale) throw new UserError("Заказ не найден");
@@ -128,10 +128,11 @@ export async function recordPayment(tx: Tx, o: { saleId: string; amount: number;
   if (due === 0) throw new UserError("Заказ уже оплачен полностью");
   if (o.amount > due) throw new UserError(`Сумма больше остатка: осталось оплатить ${fmtMoney(due)}`);
   if (o.amount < Math.min(MIN_PAYMENT, due)) throw new UserError(`Минимальная оплата — ${fmtMoney(Math.min(MIN_PAYMENT, due))}`);
-  await tx.payment.create({ data: { saleId: sale.id, amount: o.amount, method: o.method, note: o.note ?? null, authorId: o.authorId } });
+  await tx.payment.create({ data: { saleId: sale.id, amount: o.amount, method: o.method, note: o.note ?? null, authorId: o.authorId, ...(o.at ? { createdAt: o.at } : {}) } });
   if (sale.leadId) {
     const left = due - o.amount;
-    await logEvent(tx, sale.leadId, "FIELD", left > 0 ? `Принята предоплата ${fmtMoney(o.amount)}, осталось ${fmtMoney(left)}` : `Принята оплата ${fmtMoney(o.amount)} — заказ оплачен полностью`, o.authorId);
+    const when = o.at ? ` (оплачено ${fmtDate(o.at)}, внесено в систему позже)` : "";
+    await logEvent(tx, sale.leadId, "FIELD", (left > 0 ? `Принята предоплата ${fmtMoney(o.amount)}, осталось ${fmtMoney(left)}` : `Принята оплата ${fmtMoney(o.amount)} — заказ оплачен полностью`) + when, o.authorId);
   }
   return syncLead(tx, sale.id, o.authorId);
 }

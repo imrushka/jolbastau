@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { MIN_PAYMENT, PAY_METHODS, priceOrder, type PriceData } from "@/lib/lms/pricing";
-import { Select } from "../_ui/controls";
+import { DateInput, Select } from "../_ui/controls";
 import { Field, inputCls, toOptions } from "../_ui/ui";
 
 export interface BranchPrices { id: string; name: string; online: boolean; maxDiscountPct: number; prices: PriceData; since: string }
@@ -10,6 +10,8 @@ export interface BranchPrices { id: string; name: string; online: boolean; maxDi
 export interface OrderInitial {
   packageId: string | null; theory: boolean; autodromHours: number; cityHours: number; ownCarHours: number; pdd: boolean; med073: boolean;
   discountPct: number; discountReason: string; transmission: string; instructorPref: string; note: string;
+  /** Priced by hand (a purchase on older prices): the total and the package name are typed in. */
+  manualPrice?: boolean; manualAmount?: number; packageName?: string;
 }
 
 const EMPTY: OrderInitial = { packageId: null, theory: false, autodromHours: 0, cityHours: 0, ownCarHours: 0, pdd: false, med073: false, discountPct: 0, discountReason: "", transmission: "", instructorPref: "ANY", note: "" };
@@ -20,18 +22,34 @@ const TODAY_REASON = "Скидка в день пробного урока";
  * The contents of an order with a live price. `branches` carries each branch's price version:
  * for a new order the current one, for an order with money on it the version it was fixed at.
  */
-export function OrderFields({ branches, branchId, lockBranch = false, initial, withPayment = false, paid = 0 }: {
+export function OrderFields({ branches, branchId, lockBranch = false, initial, withPayment = false, paid = 0, canManual = false, today = "" }: {
   branches: BranchPrices[]; branchId?: string | null; lockBranch?: boolean; initial?: OrderInitial; withPayment?: boolean; paid?: number;
+  /** The viewer may price an order by hand and date its payment in the past. */
+  canManual?: boolean; today?: string;
 }) {
   const [bid, setBid] = useState(branchId && branches.some((b) => b.id === branchId) ? branchId : branches.length === 1 ? branches[0].id : "");
   const [o, setO] = useState<OrderInitial>(initial ?? EMPTY);
   const [pay, setPay] = useState("");
+  const [manual, setManual] = useState(!!initial?.manualPrice);
+  const [manualAmount, setManualAmount] = useState(initial?.manualPrice && initial.manualAmount ? String(initial.manualAmount) : "");
+  const [manualName, setManualName] = useState(initial?.manualPrice ? initial.packageName ?? "" : "");
   const branch = branches.find((b) => b.id === bid) ?? null;
   const set = (patch: Partial<OrderInitial>) => setO((v) => ({ ...v, ...patch }));
 
-  const pack = branch?.prices.packages.find((p) => p.id === o.packageId) ?? null;
+  // A hand-priced order has no package of the current price list behind it: every position is ticked freely.
+  const pack = manual ? null : branch?.prices.packages.find((p) => p.id === o.packageId) ?? null;
   const price = branch ? priceOrder(branch.prices, { ...o, packageId: pack?.id ?? null }) : null;
   const drives = !!price && price.autodromHours + price.cityHours > 0;
+  const total = manual ? Math.max(0, Math.floor(Number(manualAmount) || 0)) : price?.total ?? 0;
+  const rate = (text: string) => (manual ? undefined : text);
+  // Switching to a hand-typed price keeps what the chosen package held, so nothing has to be ticked again.
+  const switchManual = (on: boolean) => {
+    if (on && pack) {
+      set({ packageId: null, theory: o.theory || pack.theory, pdd: o.pdd || pack.pdd, med073: o.med073 || pack.med073, autodromHours: Math.max(o.autodromHours, pack.autodromHours), discountPct: 0, discountReason: "" });
+      if (!manualName) setManualName(pack.name);
+    }
+    setManual(on);
+  };
   const hoursInput = (key: "autodromHours" | "cityHours" | "ownCarHours", min = 0) => (
     <input
       name={key} type="number" min={min} max={300} value={Math.max(o[key], min)}
@@ -49,6 +67,21 @@ export function OrderFields({ branches, branchId, lockBranch = false, initial, w
 
       {branch && price && (
         <>
+          {(canManual || manual) && (
+            <label className="flex items-start gap-2.5 rounded-xl border border-gray-200 px-3 py-2.5 text-sm">
+              <input type="checkbox" name="manualPrice" checked={manual} onChange={(e) => switchManual(e.target.checked)} className="mt-0.5 h-4 w-4 accent-gray-900" />
+              <span>
+                <span className="font-medium">Продажа по старым условиям — цену ввожу сам</span>
+                <span className="block text-xs text-gray-500">Для покупок, сделанных по прежнему прайсу: отметьте, что входило, и введите сумму, о которой договорились. Текущий прайс и скидки не применяются.</span>
+              </span>
+            </label>
+          )}
+
+          {manual ? (
+            <Field label="Название пакета, как было тогда" hint="необязательно — например «Старт (ноябрь)»">
+              <input name="manualPackageName" value={manualName} onChange={(e) => setManualName(e.target.value)} maxLength={60} className={inputCls} />
+            </Field>
+          ) : (
           <fieldset>
             <legend className="mb-1.5 text-sm font-medium text-gray-700">Пакет</legend>
             <input type="hidden" name="packageId" value={pack?.id ?? ""} />
@@ -72,6 +105,7 @@ export function OrderFields({ branches, branchId, lockBranch = false, initial, w
               })}
             </div>
           </fieldset>
+          )}
 
           <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
             {([["theory", branch.online ? "Теория онлайн" : "Теория очно", pack?.theory], ["pdd", "Доступ к тестам ПДД", pack?.pdd], ["med073", "Справка 073у", pack?.med073]] as const).map(([key, label, inPack]) => (
@@ -83,11 +117,11 @@ export function OrderFields({ branches, branchId, lockBranch = false, initial, w
           </div>
 
           <div className="grid gap-4 sm:grid-cols-3">
-            <Field label="Автодром с инструктором, ч" hint={pack?.autodromHours ? `в пакете ${pack.autodromHours}, сверх — ${money(branch.prices.autodromHour)}/ч` : `${money(branch.prices.autodromHour)}/ч`}>
+            <Field label="Автодром с инструктором, ч" hint={rate(pack?.autodromHours ? `в пакете ${pack.autodromHours}, сверх — ${money(branch.prices.autodromHour)}/ч` : `${money(branch.prices.autodromHour)}/ч`)}>
               {hoursInput("autodromHours", pack?.autodromHours ?? 0)}
             </Field>
-            <Field label="По городу, ч" hint={`${money(branch.prices.cityHour)}/ч`}>{hoursInput("cityHours")}</Field>
-            <Field label="На своей машине, ч" hint={`без инструктора, ${money(branch.prices.ownCarHour)}/ч`}>{hoursInput("ownCarHours")}</Field>
+            <Field label="По городу, ч" hint={rate(`${money(branch.prices.cityHour)}/ч`)}>{hoursInput("cityHours")}</Field>
+            <Field label="На своей машине, ч" hint={manual ? "без инструктора" : `без инструктора, ${money(branch.prices.ownCarHour)}/ч`}>{hoursInput("ownCarHours")}</Field>
           </div>
           {drives && (
             <div className="grid gap-4 sm:grid-cols-2">
@@ -100,6 +134,15 @@ export function OrderFields({ branches, branchId, lockBranch = false, initial, w
             </div>
           )}
 
+          {manual ? (
+            <div className="rounded-xl bg-gray-50 p-4 text-sm">
+              <Field label="Сумма заказа, ₸" hint={price.listPrice > 0 ? `по текущему прайсу такой набор стоит ${money(price.listPrice)}` : "сначала отметьте, что купил клиент"}>
+                <input name="manualAmount" type="number" min={Math.max(1, paid)} step={1} required value={manualAmount} onChange={(e) => setManualAmount(e.target.value)} placeholder="например, 65000" className={inputCls} />
+              </Field>
+              {paid > 0 && <p className="mt-2 text-xs text-gray-500">Уже внесено {money(paid)}, останется {money(Math.max(0, total - paid))}.</p>}
+            </div>
+          ) : (
+          <>
           <div className="grid gap-4 sm:grid-cols-[140px_minmax(0,1fr)]">
             <Field label="Скидка, %" hint={`до ${branch.maxDiscountPct}%`}>
               <input name="discountPct" type="number" min={0} max={branch.maxDiscountPct} value={o.discountPct} onChange={(e) => set({ discountPct: Math.max(0, Math.floor(Number(e.target.value) || 0)) })} className={inputCls} />
@@ -126,21 +169,30 @@ export function OrderFields({ branches, branchId, lockBranch = false, initial, w
             {o.discountPct > branch.maxDiscountPct && <p className="mt-1 text-xs text-red-700">Скидка больше предела филиала ({branch.maxDiscountPct}%).</p>}
             {paid > 0 && <p className="mt-1 text-xs text-gray-500">Уже внесено {money(paid)}, останется {money(Math.max(0, price.total - paid))}. Цены зафиксированы на день первой оплаты.</p>}
           </div>
+          </>
+          )}
 
           {withPayment && (
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Оплата сейчас, ₸" hint={`0 — оформить без оплаты; предоплата от ${money(MIN_PAYMENT)}`}>
                 <div className="flex gap-2">
-                  <input name="payAmount" type="number" min={0} max={price.total} step={1} value={pay} onChange={(e) => setPay(e.target.value)} placeholder="0" className={inputCls} />
-                  <button type="button" onClick={() => setPay(String(price.total))} className="shrink-0 rounded-lg border border-gray-300 px-3 text-sm font-medium hover:border-gray-900">Вся сумма</button>
+                  <input name="payAmount" type="number" min={0} max={total} step={1} value={pay} onChange={(e) => setPay(e.target.value)} placeholder="0" className={inputCls} />
+                  <button type="button" onClick={() => setPay(String(total))} className="shrink-0 rounded-lg border border-gray-300 px-3 text-sm font-medium hover:border-gray-900">Вся сумма</button>
                 </div>
               </Field>
               <Field label="Способ оплаты">
                 <Select name="payMethod" defaultValue="KASPI" options={PAY_METHODS.map(([value, label]) => ({ value, label }))} />
               </Field>
+              {manual && today && (
+                <Field label="Когда оплатили" hint="если деньги внесли раньше — выберите тот день: продажа и выручка запишутся на него">
+                  <DateInput name="paidOn" defaultValue={today} />
+                </Field>
+              )}
             </div>
           )}
-          <Field label="Комментарий"><input name="note" value={o.note} onChange={(e) => set({ note: e.target.value })} className={inputCls} /></Field>
+          <Field label={manual ? "Почему цена своя" : "Комментарий"}>
+            <input name="note" value={o.note} onChange={(e) => set({ note: e.target.value })} required={manual} placeholder={manual ? "например: купили 20 ноября по прайсу того времени" : undefined} className={inputCls} />
+          </Field>
         </>
       )}
     </>

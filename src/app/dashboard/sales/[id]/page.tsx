@@ -4,9 +4,9 @@ import { prisma } from "@/lib/prisma";
 import { canSee, requireSection } from "@/lib/lms/access";
 import { CERT_LABEL, certState, contentsText, ORDER_STATUS_LABEL, orderState, parsePrices, PAY_METHODS } from "@/lib/lms/pricing";
 import { sellableBranches } from "@/lib/lms/order-view";
-import { fmtDate, fmtDateTime, fmtMoney } from "@/lib/lms/time";
+import { fmtDate, fmtDateTime, fmtMoney, todayLocal } from "@/lib/lms/time";
 import { addPayment, cancelSale, markOrder, undoPayment, updateOrder } from "../../_actions/orders";
-import { Select } from "../../_ui/controls";
+import { DateInput, Select } from "../../_ui/controls";
 import { ActionForm, ConfirmButton, SubmitButton } from "../../_ui/form";
 import { Badge, Card, Field, inputCls, PageHeader } from "../../_ui/ui";
 import { OrderFields } from "../order-fields";
@@ -35,6 +35,8 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
   const group = sale.student.memberships[0]?.group ?? null;
   const editable = state.status === "UNPAID" || state.status === "PREPAID";
   const canCancel = (viewer.role === "ADMIN" || viewer.role === "BRANCH_MANAGER") && state.status !== "CANCELLED";
+  // Hand-priced orders and payments dated in the past: for those who answer for the branch.
+  const canBackfill = viewer.role === "ADMIN" || viewer.role === "BRANCH_MANAGER";
 
   // Editing: an order with money on it keeps its price version; an unpaid one follows the branch's current prices.
   let branches = editable && sale.branch ? (await sellableBranches(viewer)).filter((b) => b.id === sale.branchId) : [];
@@ -61,7 +63,7 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
               <div><dt className="text-xs text-gray-500">Скидка</dt><dd className="text-lg font-semibold">{sale.discountPct ? `${sale.discountPct}%` : "—"}</dd></div>
             </dl>
             <p className="mt-2 text-xs text-gray-500">
-              Цена без скидки {fmtMoney(sale.listPrice)}{sale.discountReason && ` · причина скидки: ${sale.discountReason}`}
+              {sale.manualPrice ? "Цена задана вручную — продажа по старым условиям" : `Цена без скидки ${fmtMoney(sale.listPrice)}`}{sale.discountReason && ` · причина скидки: ${sale.discountReason}`}
               {sale.priceList && ` · прайс от ${fmtDate(sale.priceList.createdAt)}${state.paid > 0 ? " (зафиксирован)" : ""}`}
               {sale.note && ` · ${sale.note}`}
             </p>
@@ -101,21 +103,27 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
                 <label className="flex min-w-40 flex-1 flex-col gap-1 text-sm"><span className="font-medium text-gray-700">Комментарий</span>
                   <input name="payNote" className={inputCls} />
                 </label>
+                {canBackfill && (
+                  <label className="flex w-44 flex-col gap-1 text-sm"><span className="font-medium text-gray-700">Когда оплатили</span>
+                    <DateInput name="paidOn" defaultValue={todayLocal()} />
+                  </label>
+                )}
                 <SubmitButton>Принять оплату</SubmitButton>
               </ActionForm>
             )}
           </Card>
 
-          {editable && branches.length > 0 && (
+          {editable && branches.length > 0 && (!sale.manualPrice || canBackfill) && (
             <Card title="Изменить состав">
               <ActionForm action={updateOrder}>
                 <input type="hidden" name="id" value={sale.id} />
                 <OrderFields
-                  branches={branches} branchId={sale.branchId} lockBranch paid={state.paid}
+                  branches={branches} branchId={sale.branchId} lockBranch paid={state.paid} canManual={canBackfill}
                   initial={{
                     packageId: sale.packageId, theory: sale.theoryFormat !== "NONE", autodromHours: sale.drivingClasses, cityHours: sale.cityHours, ownCarHours: sale.ownCarHours,
                     pdd: sale.pddSubscription, med073: sale.spravka, discountPct: sale.discountPct, discountReason: sale.discountReason ?? "",
                     transmission: sale.transmission ?? "", instructorPref: sale.instructorPref, note: sale.note ?? "",
+                    manualPrice: sale.manualPrice, manualAmount: sale.amount, packageName: sale.packageName ?? "",
                   }}
                 />
                 <div><SubmitButton variant="secondary">Сохранить состав</SubmitButton></div>

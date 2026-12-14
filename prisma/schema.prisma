@@ -437,6 +437,8 @@ model Sale {
   discountReason String?
   /// Order total after the discount, in tenge. What is actually paid is the sum of `payments`.
   amount          Int
+  /// The total was typed in by hand (a purchase made on older prices); no price version stands behind it.
+  manualPrice     Boolean @default(false)
   note            String?
 
   spravkaIssuedAt DateTime?

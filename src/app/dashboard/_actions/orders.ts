@@ -8,7 +8,7 @@ import { emit } from "@/lib/crm/bus";
 import { cancelOrder, cancelPayment, currentPriceList, launchCert, lockSale, receiveCert, recordPayment, resolveLead, syncLead } from "@/lib/lms/orders";
 import { MIN_PAYMENT, orderState, parsePrices, priceOrder, type OrderInput, type PriceData } from "@/lib/lms/pricing";
 import { THEORY_COURSE_MIN } from "@/lib/lms/schedule";
-import { fmtMoney } from "@/lib/lms/time";
+import { fmtMoney, parseLocal, todayLocal } from "@/lib/lms/time";
 import { bool, formAction, int, opt, req, str, UserError } from "./util";
 
 const METHODS = ["KASPI", "KASPI_RED", "CASH", "CARD", "OTHER"] as const;
@@ -55,8 +55,59 @@ function orderData(fd: FormData, prices: PriceData, branch: { online: boolean; m
     discountPct: input.discountPct,
     discountReason: input.discountPct > 0 ? discountReason : null,
     amount: price.total,
+    manualPrice: false,
     note: opt(fd, "note"),
   } as const;
+}
+
+/** Hand-priced orders and payments dated in the past are for those who answer for the branch, not for every seller. */
+const canBackfill = (v: Viewer) => v.role === "ADMIN" || v.role === "BRANCH_MANAGER";
+
+/**
+ * An order priced by hand: a purchase made on older prices that the system no longer has.
+ * The contents are entered as they were sold, the total as it was agreed; no price version or discount applies.
+ */
+function manualData(fd: FormData, branch: { online: boolean }) {
+  const theory = bool(fd, "theory"), pdd = bool(fd, "pdd"), med073 = bool(fd, "med073");
+  const autodromHours = int(fd, "autodromHours", { label: "Часы автодрома" });
+  const cityHours = int(fd, "cityHours", { label: "Часы по городу" });
+  const ownCarHours = int(fd, "ownCarHours", { label: "Часы на своей машине" });
+  if (!theory && !pdd && !med073 && autodromHours + cityHours + ownCarHours === 0) throw new UserError("Заказ пустой — отметьте, что купил клиент");
+  const amount = int(fd, "manualAmount", { min: 1, label: "Сумма заказа" });
+  if (amount > 100_000_000) throw new UserError("«Сумма заказа»: слишком большое число");
+  const note = opt(fd, "note");
+  if (!note) throw new UserError("Напишите в комментарии, почему цена своя — например: «купили 20 ноября по прайсу того времени»");
+  const drives = autodromHours + cityHours > 0;
+  return {
+    packageId: null,
+    packageName: opt(fd, "manualPackageName"),
+    theoryFormat: theory ? (branch.online ? "ONLINE" : "OFFLINE") : "NONE",
+    theoryMinutes: theory && !branch.online ? THEORY_COURSE_MIN : 0,
+    drivingClasses: autodromHours,
+    cityHours,
+    ownCarHours,
+    transmission: drives ? pick(["AUTO", "MANUAL"] as const, str(fd, "transmission")) : null,
+    instructorPref: (drives ? pick(["ANY", "FEMALE", "MALE"] as const, str(fd, "instructorPref")) : null) ?? "ANY",
+    pddSubscription: pdd,
+    spravka: med073,
+    listPrice: amount,
+    discountPct: 0,
+    discountReason: null,
+    amount,
+    manualPrice: true,
+    note,
+  } as const;
+}
+
+/** The day the money was really paid, for payments entered afterwards. Null = now. */
+function paidOn(fd: FormData, viewer: Viewer): Date | null {
+  const day = opt(fd, "paidOn");
+  const today = todayLocal();
+  if (!day || day === today) return null;
+  if (!canBackfill(viewer)) throw new UserError("Оплату задним числом вносит администратор или менеджер филиала");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day < "2020-01-01") throw new UserError("«Дата оплаты»: неверная дата");
+  if (day > today) throw new UserError("Дата оплаты не может быть в будущем");
+  return parseLocal(day, "12:00");
 }
 
 async function pickBranch(viewer: Viewer, fd: FormData) {
@@ -69,9 +120,12 @@ async function pickBranch(viewer: Viewer, fd: FormData) {
 export const createOrder = formAction(async (fd) => {
   const viewer = await requireRole("ADMIN", "BRANCH_MANAGER", "SALES");
   const branch = await pickBranch(viewer, fd);
-  const list = await currentPriceList(prisma, branch.id);
-  if (!list) throw new UserError(`У филиала «${branch.name}» ещё нет прайса — его заполняет администратор на странице филиала`);
-  const data = orderData(fd, list.data, branch);
+  const manual = bool(fd, "manualPrice");
+  if (manual && !canBackfill(viewer)) throw new UserError("Заказ со своей ценой оформляет администратор или менеджер филиала");
+  const list = manual ? null : await currentPriceList(prisma, branch.id);
+  if (!manual && !list) throw new UserError(`У филиала «${branch.name}» ещё нет прайса — его заполняет администратор на странице филиала`);
+  const data = manual ? manualData(fd, branch) : orderData(fd, list!.data, branch);
+  const at = paidOn(fd, viewer);
   const pay = int(fd, "payAmount", { label: "Оплата сейчас" });
   if (pay > data.amount) throw new UserError(`Оплата больше суммы заказа (${fmtMoney(data.amount)})`);
   if (pay > 0 && pay < Math.min(MIN_PAYMENT, data.amount)) throw new UserError(`Минимальная предоплата — ${fmtMoney(MIN_PAYMENT)}`);
@@ -85,12 +139,12 @@ export const createOrder = formAction(async (fd) => {
       studentId = (await tx.student.create({ data: { name, phone: opt(fd, "newPhone") } })).id;
     }
     const leadId = await resolveLead(tx, { studentId, leadId: opt(fd, "leadId"), authorId: viewer.id });
-    const sale = await tx.sale.create({ data: { ...data, studentId, managerId, branchId: branch.id, leadId, priceListId: list.id } });
+    const sale = await tx.sale.create({ data: { ...data, studentId, managerId, branchId: branch.id, leadId, priceListId: list?.id ?? null, ...(at ? { createdAt: at } : {}) } });
     if (leadId) {
       await tx.lead.update({ where: { id: leadId }, data: { budget: data.amount } });
-      await tx.leadEvent.create({ data: { leadId, kind: "FIELD", authorId: viewer.id, text: `Оформлен заказ на ${fmtMoney(data.amount)}${data.packageName ? `: ${data.packageName}` : ""}` } });
+      await tx.leadEvent.create({ data: { leadId, kind: "FIELD", authorId: viewer.id, text: `Оформлен заказ на ${fmtMoney(data.amount)}${data.packageName ? `: ${data.packageName}` : ""}${manual ? " — цена задана вручную (продажа по старым условиям)" : ""}` } });
     }
-    if (pay > 0) await recordPayment(tx, { saleId: sale.id, amount: pay, method: method(fd), authorId: viewer.id });
+    if (pay > 0) await recordPayment(tx, { saleId: sale.id, amount: pay, method: method(fd), authorId: viewer.id, at });
     // No money yet: a deal that was marked won before the order existed goes back to «Принимают решение».
     else if (leadId) await syncLead(tx, sale.id, viewer.id);
     return { saleId: sale.id, leadId };
@@ -114,14 +168,17 @@ export const updateOrder = formAction(async (fd) => {
     const state = orderState(sale);
     if (state.status === "CANCELLED") throw new UserError("Заказ отменён");
     if (state.status === "PAID") throw new UserError("Заказ оплачен полностью — состав уже не меняется");
+    const manual = bool(fd, "manualPrice");
+    if ((manual || sale.manualPrice) && !canBackfill(viewer)) throw new UserError("Заказ со своей ценой меняет администратор или менеджер филиала");
     const locked = state.paid > 0 && sale.priceList ? { id: sale.priceList.id, data: parsePrices(sale.priceList.data) } : null;
-    const list = locked ?? (await currentPriceList(tx, sale.branch.id));
-    if (!list) throw new UserError("У филиала нет прайса");
-    const data = orderData(fd, list.data, sale.branch);
+    const list = manual ? null : locked ?? (await currentPriceList(tx, sale.branch.id));
+    if (!manual && !list) throw new UserError("У филиала нет прайса");
+    const data = manual ? manualData(fd, sale.branch) : orderData(fd, list!.data, sale.branch);
     if (data.amount < state.paid) throw new UserError(`Клиент уже внёс ${fmtMoney(state.paid)} — это больше новой суммы. Отмените заказ с возвратом и оформите новый.`);
-    await tx.sale.update({ where: { id }, data: { ...data, priceListId: list.id } });
-    if (sale.leadId && data.amount !== sale.amount) {
-      await tx.leadEvent.create({ data: { leadId: sale.leadId, kind: "FIELD", authorId: viewer.id, text: `Состав заказа изменён: ${fmtMoney(sale.amount)} → ${fmtMoney(data.amount)}` } });
+    await tx.sale.update({ where: { id }, data: { ...data, priceListId: list?.id ?? null } });
+    if (sale.leadId && (data.amount !== sale.amount || manual !== sale.manualPrice)) {
+      const how = manual === sale.manualPrice ? "Состав заказа изменён" : manual ? "Цена заказа задана вручную (продажа по старым условиям)" : "Заказ пересчитан по прайсу";
+      await tx.leadEvent.create({ data: { leadId: sale.leadId, kind: "FIELD", authorId: viewer.id, text: `${how}: ${fmtMoney(sale.amount)} → ${fmtMoney(data.amount)}` } });
     }
     return syncLead(tx, id, viewer.id);
   });
@@ -133,7 +190,7 @@ export const updateOrder = formAction(async (fd) => {
 export const addPayment = formAction(async (fd) => {
   const viewer = await requireRole("ADMIN", "BRANCH_MANAGER", "SALES");
   const leadId = await prisma.$transaction((tx) =>
-    recordPayment(tx, { saleId: req(fd, "saleId", "Заказ"), amount: int(fd, "payAmount", { min: 1, label: "Сумма" }), method: method(fd), note: opt(fd, "payNote"), authorId: viewer.id }),
+    recordPayment(tx, { saleId: req(fd, "saleId", "Заказ"), amount: int(fd, "payAmount", { min: 1, label: "Сумма" }), method: method(fd), note: opt(fd, "payNote"), authorId: viewer.id, at: paidOn(fd, viewer) }),
   );
   if (leadId) emit({ kind: "lead", leadId });
   refresh();
