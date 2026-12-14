@@ -24,7 +24,7 @@ const TODAY_REASON = "Скидка в день пробного урока";
  */
 export function OrderFields({ branches, branchId, lockBranch = false, initial, withPayment = false, paid = 0, canManual = false, today = "" }: {
   branches: BranchPrices[]; branchId?: string | null; lockBranch?: boolean; initial?: OrderInitial; withPayment?: boolean; paid?: number;
-  /** The viewer may price an order by hand and date its payment in the past. */
+  /** The viewer may price an order by hand and date a sale in the past; `today` is the last day the calendar offers. */
   canManual?: boolean; today?: string;
 }) {
   const [bid, setBid] = useState(branchId && branches.some((b) => b.id === branchId) ? branchId : branches.length === 1 ? branches[0].id : "");
@@ -183,9 +183,9 @@ export function OrderFields({ branches, branchId, lockBranch = false, initial, w
               <Field label="Способ оплаты">
                 <Select name="payMethod" defaultValue="KASPI" options={PAY_METHODS.map(([value, label]) => ({ value, label }))} />
               </Field>
-              {manual && today && (
-                <Field label="Когда оплатили" hint="если деньги внесли раньше — выберите тот день: продажа и выручка запишутся на него">
-                  <DateInput name="paidOn" defaultValue={today} />
+              {canManual && today && (
+                <Field label="Дата продажи" hint="сегодня или раньше — на этот день запишутся продажа и выручка">
+                  <DateInput name="paidOn" defaultValue={today} max={today} required />
                 </Field>
               )}
             </div>

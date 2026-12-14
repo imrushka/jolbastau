@@ -40,6 +40,7 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
   // A paid order is closed for sellers; a record entered afterwards can still be corrected by those who answer for the branch.
   const editable = payable || (state.status === "PAID" && canBackfill);
   const dateCls = "rounded-lg border border-gray-300 bg-white px-2 py-1 text-xs";
+  const today = todayLocal();
 
   // Editing: an order with money on it keeps its price version; an unpaid one follows the branch's current prices.
   let branches = editable && sale.branch ? (await sellableBranches(viewer)).filter((b) => b.id === sale.branchId) : [];
@@ -74,7 +75,7 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
               <ActionForm action={setOrderDate} className="mt-3 flex flex-wrap items-center gap-2 text-xs text-gray-500">
                 <input type="hidden" name="saleId" value={sale.id} />
                 <span>Дата продажи</span>
-                <span className="w-44"><DateInput name="day" defaultValue={todayLocal(sale.createdAt)} required autoSubmit className={dateCls} /></span>
+                <span className="w-44"><DateInput name="day" defaultValue={todayLocal(sale.createdAt)} max={today} required autoSubmit className={dateCls} /></span>
                 <span>если продали раньше, чем внесли в систему</span>
               </ActionForm>
             )}
@@ -100,7 +101,7 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
                         {canBackfill && (
                           <ActionForm action={setOrderDate} className="w-40">
                             <input type="hidden" name="paymentId" value={p.id} />
-                            <DateInput name="day" defaultValue={todayLocal(p.createdAt)} required autoSubmit className={dateCls} title="Когда оплатили на самом деле" />
+                            <DateInput name="day" defaultValue={todayLocal(p.createdAt)} max={today} required autoSubmit className={dateCls} title="Когда оплатили на самом деле" />
                           </ActionForm>
                         )}
                         {viewer.role === "ADMIN" && <ActionForm action={undoPayment}><input type="hidden" name="id" value={p.id} /><ConfirmButton>Ошибочный</ConfirmButton></ActionForm>}
@@ -124,7 +125,7 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
                 </label>
                 {canBackfill && (
                   <div className="flex w-44 flex-col gap-1 text-sm"><span className="font-medium text-gray-700">Когда оплатили</span>
-                    <DateInput name="paidOn" defaultValue={todayLocal()} />
+                    <DateInput name="paidOn" defaultValue={today} max={today} required />
                   </div>
                 )}
                 <SubmitButton>Принять оплату</SubmitButton>

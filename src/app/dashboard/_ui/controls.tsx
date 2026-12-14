@@ -359,7 +359,7 @@ function shiftMonth(date: string, n: number): string {
   return day > last ? last : day;
 }
 
-export function DateInput({ min, ...p }: FieldProps & { /** Earliest day that can be picked, YYYY-MM-DD. */ min?: string }) {
+export function DateInput({ min, max, ...p }: FieldProps & { /** Earliest and latest day that can be picked, YYYY-MM-DD. */ min?: string; max?: string }) {
   const { anchor, panel, place, open: isOpen, show, hide } = usePopover(372, 288);
   const [value, setInner] = useFieldValue(p.value, p.defaultValue, anchor);
   const [cal, setCal] = useState({ cursor: "", today: "" });
@@ -373,11 +373,11 @@ export function DateInput({ min, ...p }: FieldProps & { /** Earliest day that ca
   const open = () => {
     if (p.disabled) return;
     const today = todayLocal();
-    setCal({ cursor: valid ? value : min && min > today ? min : today, today });
+    setCal({ cursor: valid ? value : min && min > today ? min : max && max < today ? max : today, today });
     show();
   };
   const pick = (d: string) => {
-    if (d && min && d < min) return;
+    if (d && ((min && d < min) || (max && d > max))) return;
     flushSync(() => {
       setInner(d);
       p.onChange?.(d);
@@ -415,7 +415,7 @@ export function DateInput({ min, ...p }: FieldProps & { /** Earliest day that ca
   const view = cal.cursor ? firstOfMonth(cal.cursor) : "";
   const gridStart = view ? startOfWeek(view) : "";
   const days = (view ? Array.from({ length: 42 }, (_, i) => addDays(gridStart, i)) : []).map((date) => {
-    const off = min !== undefined && date < min;
+    const off = (min !== undefined && date < min) || (max !== undefined && date > max);
     const isValue = date === value;
     const look = isValue
       ? "bg-gray-900 font-semibold text-white"
@@ -455,7 +455,7 @@ export function DateInput({ min, ...p }: FieldProps & { /** Earliest day that ca
         <div className="mb-2 flex items-center justify-between">
           <button type="button" tabIndex={-1} aria-label="Предыдущий месяц" onClick={() => go(shiftMonth(cal.cursor, -1))} className={navBtn}><ChevronLeft size={16} /></button>
           <p className="text-sm font-semibold">{view && monthLabel(view)}</p>
-          <button type="button" tabIndex={-1} aria-label="Следующий месяц" onClick={() => go(shiftMonth(cal.cursor, 1))} className={navBtn}><ChevronRight size={16} /></button>
+          <button type="button" tabIndex={-1} aria-label="Следующий месяц" disabled={!!max && !!view && firstOfMonth(addDays(view, 31)) > max} onClick={() => go(shiftMonth(cal.cursor, 1))} className={`${navBtn} disabled:cursor-not-allowed disabled:opacity-30 disabled:hover:bg-transparent`}><ChevronRight size={16} /></button>
         </div>
         <div className="grid grid-cols-7 gap-0.5 text-center">
           {WEEKDAY_SHORT.map((w, i) => (
@@ -475,7 +475,7 @@ export function DateInput({ min, ...p }: FieldProps & { /** Earliest day that ca
           ))}
         </div>
         <div className="mt-2 flex items-center justify-between border-t border-gray-100 pt-2 text-xs">
-          <button type="button" tabIndex={-1} onClick={() => pick(cal.today)} disabled={min !== undefined && cal.today < min} className="rounded-md px-2 py-1 font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-40">Сегодня</button>
+          <button type="button" tabIndex={-1} onClick={() => pick(cal.today)} disabled={(min !== undefined && cal.today < min) || (max !== undefined && cal.today > max)} className="rounded-md px-2 py-1 font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-40">Сегодня</button>
           {!p.required && valid && <button type="button" tabIndex={-1} onClick={() => pick("")} className="rounded-md px-2 py-1 text-gray-500 hover:bg-gray-100">Очистить</button>}
         </div>
       </Panel>
