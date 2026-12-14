@@ -134,7 +134,7 @@ export default async function TrialsPage({ searchParams }: PageProps<"/dashboard
 
       {unmarked > 0 && (
         <Link href="/dashboard/trials?when=attention&state=PENDING" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 px-4 py-2.5 text-sm text-amber-900 ring-1 ring-amber-300 hover:bg-amber-100">
-          <span><b>Ждут отметки: {unmarked}.</b> Время пробного прошло — отметьте, был клиент или не пришёл. Без отметки сделка стоит на месте, а преподавателю урок не засчитан.</span>
+          <span><b>Ждут отметки: {unmarked}.</b> Время пробного прошло — отметьте, был клиент или не пришёл. Без отметки сделка стоит на месте, а преподавателю проведённый урок не засчитан.</span>
           <span className="font-medium underline">Показать</span>
         </Link>
       )}

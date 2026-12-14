@@ -4,12 +4,38 @@ import { prisma } from "@/lib/prisma";
 import { requireSection, saleScope } from "@/lib/lms/access";
 import { monthRange } from "@/lib/lms/payroll";
 import { CERT_LABEL, certState, contentsText, ORDER_STATUS_LABEL, orderState } from "@/lib/lms/pricing";
-import { fmtDate, fmtDateTime, fmtMoney } from "@/lib/lms/time";
+import { addDays, fmtDate, fmtDateTime, fmtMoney, parseLocal, todayLocal } from "@/lib/lms/time";
+import { DateInput, Select } from "../_ui/controls";
+import { fmtDay } from "../_ui/pay-bits";
 import { Badge, LinkButton, PageHeader, Stat, Table, Td } from "../_ui/ui";
 
 const TABS = [["sales", "Продажи"], ["debts", "Предоплаты и долги"], ["certs", "Сертификаты"]] as const;
 const STATUS_TONE = { CANCELLED: "gray", UNPAID: "red", PREPAID: "amber", PAID: "green" } as const;
 const DAY = 86_400_000;
+
+const PERIODS = [["month", "Этот месяц"], ["prev", "Прошлый месяц"], ["week", "7 дней"], ["today", "Сегодня"], ["all", "Всё время"]] as const;
+type PeriodKey = (typeof PERIODS)[number][0];
+const isDay = (v: unknown): v is string => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(`${v}T00:00:00Z`));
+
+/** The days the list and the totals cover: a ready-made period, or the user's own from–to (both days included). */
+function resolvePeriod(sp: Record<string, string | string[] | undefined>, today: string): { key: PeriodKey | "custom"; fromDay: string; toDay: string; label: string } {
+  let [fromDay, toDay] = [isDay(sp.from) ? sp.from : "", isDay(sp.to) ? sp.to : ""];
+  if (fromDay || toDay) {
+    if (fromDay && toDay && fromDay > toDay) [fromDay, toDay] = [toDay, fromDay];
+    const label = fromDay && toDay ? (fromDay === toDay ? fmtDay(fromDay) : `${fmtDay(fromDay)} – ${fmtDay(toDay)}`) : fromDay ? `с ${fmtDay(fromDay)}` : `по ${fmtDay(toDay)}`;
+    return { key: "custom", fromDay, toDay, label };
+  }
+  const key = PERIODS.find(([k]) => k === sp.period)?.[0] ?? "month";
+  const firstOf = (day: string) => `${day.slice(0, 7)}-01`;
+  if (key === "all") return { key, fromDay: "", toDay: "", label: "всё время" };
+  if (key === "today") return { key, fromDay: today, toDay: today, label: "сегодня" };
+  if (key === "week") return { key, fromDay: addDays(today, -6), toDay: today, label: "7 дней" };
+  if (key === "prev") {
+    const last = addDays(firstOf(today), -1);
+    return { key, fromDay: firstOf(last), toDay: last, label: monthRange(last.slice(0, 7)).label.replace(/\s*г\.$/, "") };
+  }
+  return { key, fromDay: firstOf(today), toDay: addDays(firstOf(addDays(firstOf(today), 31)), -1), label: monthRange(today.slice(0, 7)).label.replace(/\s*г\.$/, "") };
+}
 
 export default async function SalesPage({ searchParams }: PageProps<"/dashboard/sales">) {
   const viewer = await requireSection("sales");
@@ -18,7 +44,6 @@ export default async function SalesPage({ searchParams }: PageProps<"/dashboard/
   if (sp.tab === "trials") redirect(`/dashboard/trials${typeof sp.student === "string" ? `?student=${encodeURIComponent(sp.student)}` : ""}`);
   const tab = TABS.find(([k]) => k === sp.tab)?.[0] ?? "sales";
   const scope = saleScope(viewer);
-  const month = monthRange();
 
   const tabs = (
     <div className="mb-6 inline-flex flex-wrap rounded-xl bg-gray-100 p-1">
@@ -126,25 +151,117 @@ export default async function SalesPage({ searchParams }: PageProps<"/dashboard/
     );
   }
 
-  const payScope = { cancelledAt: null, createdAt: { gte: month.from, lt: month.to }, sale: salesScope };
-  const [sales, received, refunded, monthCount, classRefunds] = await Promise.all([
-    prisma.sale.findMany({ where: salesScope, include, orderBy: { createdAt: "desc" }, take: 200 }),
-    prisma.payment.aggregate({ where: { ...payScope, amount: { gt: 0 } }, _sum: { amount: true } }),
-    prisma.payment.aggregate({ where: { ...payScope, amount: { lt: 0 } }, _sum: { amount: true } }),
-    prisma.sale.count({ where: { ...salesScope, cancelledAt: null, createdAt: { gte: month.from, lt: month.to } } }),
-    prisma.refund.aggregate({ where: { createdAt: { gte: month.from, lt: month.to } }, _sum: { amount: true } }),
+  // «Продажи»: orders made in the chosen days, by whom, and the money that came in on those days.
+  const period = resolvePeriod(sp, todayLocal(now));
+  const between = period.fromDay || period.toDay
+    ? { ...(period.fromDay ? { gte: parseLocal(period.fromDay, "00:00") } : {}), ...(period.toDay ? { lt: parseLocal(addDays(period.toDay, 1), "00:00") } : {}) }
+    : undefined;
+  const canPick = viewer.role !== "SALES";
+  const staff = canPick
+    ? await prisma.user.findMany({ where: { OR: [{ role: { in: ["ADMIN", "BRANCH_MANAGER", "SALES"] } }, { sales: { some: salesScope } }] }, select: { id: true, name: true, email: true }, orderBy: { name: "asc" } })
+    : [];
+  const managerId = canPick && typeof sp.manager === "string" && staff.some((u) => u.id === sp.manager) ? sp.manager : "";
+  const who = managerId ? { managerId } : {};
+  const inPeriod = between ? { createdAt: between } : {};
+  const LIMIT = 500;
+
+  const [sales, orders, money, classRefunds] = await Promise.all([
+    prisma.sale.findMany({ where: { AND: [salesScope, who, inPeriod] }, include, orderBy: { createdAt: "desc" }, take: LIMIT + 1 }),
+    // Every manager's orders of the period (not only the chosen one): the table by managers stays whole.
+    prisma.sale.groupBy({ by: ["managerId"], where: { AND: [salesScope, inPeriod, { cancelledAt: null }] }, _count: { _all: true }, _sum: { amount: true } }),
+    prisma.payment.findMany({ where: { cancelledAt: null, ...inPeriod, sale: salesScope }, select: { amount: true, sale: { select: { managerId: true } } } }),
+    viewer.role === "ADMIN" ? prisma.refund.aggregate({ where: inPeriod, _sum: { amount: true } }) : null,
   ]);
+
+  const nameOf = (id: string | null) => (id ? (staff.find((u) => u.id === id)?.name ?? staff.find((u) => u.id === id)?.email ?? "—") : "без менеджера");
+  const byManager = new Map<string, { id: string | null; count: number; amount: number; received: number }>();
+  const row = (id: string | null) => {
+    const k = id ?? "";
+    if (!byManager.has(k)) byManager.set(k, { id, count: 0, amount: 0, received: 0 });
+    return byManager.get(k)!;
+  };
+  for (const o of orders) Object.assign(row(o.managerId), { count: o._count._all, amount: o._sum.amount ?? 0 });
+  for (const p of money) row(p.sale.managerId).received += p.amount;
+  const managers = [...byManager.values()].sort((a, b) => b.received - a.received || b.amount - a.amount);
+  const shown = managerId ? managers.filter((m) => m.id === managerId) : managers;
+  const total = shown.reduce((t, m) => ({ count: t.count + m.count, amount: t.amount + m.amount, received: t.received + m.received }), { count: 0, amount: 0, received: 0 });
+  const refunded = money.filter((p) => p.amount < 0 && (!managerId || p.sale.managerId === managerId)).reduce((n, p) => n - p.amount, 0);
+
+  const keep = { ...(period.key === "custom" ? { ...(period.fromDay ? { from: period.fromDay } : {}), ...(period.toDay ? { to: period.toDay } : {}) } : period.key !== "month" ? { period: period.key } : {}), ...(managerId ? { manager: managerId } : {}) };
+  const href = (patch: Record<string, string>, drop: string[] = []) => {
+    const q = new URLSearchParams(Object.entries({ ...keep, ...patch }).filter(([k, v]) => v && !drop.includes(k)));
+    return `/dashboard/sales${q.size ? `?${q}` : ""}`;
+  };
+  const hidden = (skip: string[]) => Object.entries(keep).filter(([k]) => !skip.includes(k)).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />);
+  const dateCls = "w-40 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-gray-900";
+  const suffix = `${period.label}${managerId ? ` · ${nameOf(managerId)}` : ""}`;
 
   return (
     <>
       {header}{tabs}
-      <div className="mb-6 grid gap-4 sm:grid-cols-3">
-        <Stat label={`Получено денег за ${month.label}`} value={fmtMoney(received._sum.amount ?? 0)} hint="все оплаты и предоплаты по дате поступления" />
-        <Stat label="Заказов в месяце" value={monthCount} />
-        {viewer.role === "ADMIN" && <Stat label="Возвраты в месяце" value={fmtMoney(-(refunded._sum.amount ?? 0) + (classRefunds._sum.amount ?? 0))} />}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
+        <div className="inline-flex flex-wrap rounded-xl bg-gray-100 p-1">
+          {PERIODS.map(([k, label]) => (
+            <Link key={k} href={href(k === "month" ? {} : { period: k }, k === "month" ? ["period", "from", "to"] : ["from", "to"])} className={`rounded-lg px-3 py-1 text-sm font-medium ${period.key === k ? "bg-white text-gray-900 shadow-sm" : "text-gray-600 hover:text-gray-900"}`}>{label}</Link>
+          ))}
+        </div>
+        <form method="get" action="/dashboard/sales" className="flex flex-wrap items-center gap-1.5 text-sm text-gray-500">
+          {hidden(["period", "from", "to"])}
+          <span>с</span>
+          <DateInput name="from" defaultValue={period.key === "custom" ? period.fromDay : ""} autoSubmit aria-label="С какого дня" placeholder="дата" className={dateCls} />
+          <span>по</span>
+          <DateInput name="to" defaultValue={period.key === "custom" ? period.toDay : ""} autoSubmit aria-label="По какой день" placeholder="дата" className={dateCls} />
+        </form>
+        {canPick && (
+          <form method="get" action="/dashboard/sales">
+            {hidden(["manager"])}
+            <Select name="manager" defaultValue={managerId} autoSubmit aria-label="Менеджер" className="w-52 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-gray-900" options={[{ value: "", label: "Все менеджеры" }, ...staff.map((u) => ({ value: u.id, label: u.name ?? u.email ?? "—" }))]} />
+          </form>
+        )}
+        {(period.key !== "month" || managerId) && <Link href="/dashboard/sales" className="text-sm text-gray-500 underline">Сбросить</Link>}
       </div>
-      <Table head={["Дата", "Студент", "Состав", "Сумма", "Оплата", "Менеджер", "Филиал"]} empty="Продаж пока нет">
-        {sales.map((s) => {
+
+      <div className={`mb-6 grid gap-4 sm:grid-cols-2 ${viewer.role === "ADMIN" ? "xl:grid-cols-4" : "xl:grid-cols-3"}`}>
+        <Stat label={`Заказов · ${suffix}`} value={total.count} hint="оформлено в эти дни, без отменённых" />
+        <Stat label="На сумму" value={fmtMoney(total.amount)} hint={total.count ? `средний заказ ${fmtMoney(Math.round(total.amount / total.count))}` : "сумма оформленных заказов"} />
+        <Stat label="Получено денег" value={fmtMoney(total.received)} hint="оплаты и предоплаты, пришедшие в эти дни, за вычетом возвратов" />
+        {viewer.role === "ADMIN" && <Stat label="Возвраты" value={fmtMoney(refunded + (managerId ? 0 : (classRefunds?._sum.amount ?? 0)))} hint="возвраты денег за эти дни" />}
+      </div>
+
+      {canPick && managers.length > 0 && (
+        <div className="mb-6">
+          <h2 className="mb-2 text-base font-semibold text-gray-900">По менеджерам · {period.label}</h2>
+          <Table head={["Менеджер", "Заказов", "На сумму", "Получено денег", "Доля в деньгах"]}>
+            {managers.map((m) => {
+              const all = managers.reduce((n, x) => n + x.received, 0);
+              const on = managerId !== "" && m.id === managerId;
+              return (
+                <tr key={m.id ?? "none"} className={on ? "bg-emerald-50/60" : "hover:bg-gray-50"}>
+                  <Td>{m.id ? <Link href={on ? href({}, ["manager"]) : href({ manager: m.id })} className="font-medium text-gray-900 hover:underline">{nameOf(m.id)}</Link> : <span className="text-gray-500">без менеджера</span>}{on && <span className="ml-2"><Badge tone="green">выбран</Badge></span>}</Td>
+                  <Td className="tabular-nums">{m.count}</Td>
+                  <Td className="tabular-nums">{fmtMoney(m.amount)}</Td>
+                  <Td className="font-medium tabular-nums text-gray-900">{fmtMoney(m.received)}</Td>
+                  <Td className="tabular-nums text-gray-600">{all > 0 ? `${Math.round((m.received / all) * 100)}%` : "—"}</Td>
+                </tr>
+              );
+            })}
+            {managers.length > 1 && (
+              <tr className="bg-gray-50 font-semibold">
+                <Td>Всего</Td>
+                <Td className="tabular-nums">{managers.reduce((n, m) => n + m.count, 0)}</Td>
+                <Td className="tabular-nums">{fmtMoney(managers.reduce((n, m) => n + m.amount, 0))}</Td>
+                <Td className="tabular-nums">{fmtMoney(managers.reduce((n, m) => n + m.received, 0))}</Td>
+                <Td />
+              </tr>
+            )}
+          </Table>
+          <p className="mt-2 text-xs text-gray-500">«Заказов» и «На сумму» — по дате оформления заказа; «Получено денег» — по дате платежа, поэтому остаток по заказу прошлого периода попадает сюда.</p>
+        </div>
+      )}
+
+      <h2 className="mb-2 text-base font-semibold text-gray-900">Заказы · {suffix}</h2>
+      <Table head={["Дата", "Студент", "Состав", "Сумма", "Оплата", "Менеджер", "Филиал"]} empty="За эти дни заказов нет — выберите другой период или «Всё время»">
+        {sales.slice(0, LIMIT).map((s) => {
           const st = orderState(s);
           return (
             <tr key={s.id} className={`hover:bg-gray-50 ${st.status === "CANCELLED" ? "text-gray-400" : ""}`}>
@@ -165,6 +282,7 @@ export default async function SalesPage({ searchParams }: PageProps<"/dashboard/
           );
         })}
       </Table>
+      {sales.length > LIMIT && <p className="mt-2 text-xs text-gray-500">Показаны последние {LIMIT} заказов. Уточните период.</p>}
     </>
   );
 }

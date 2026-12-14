@@ -86,11 +86,20 @@ export function LeadPanel({ leadId, onClose, onOpenLead, onGone }: { leadId: str
     if (data && older.length === 0) setHasMore(data.hasMoreMessages);
   }, [data, older.length]);
 
-  // Seeing the chat clears its unread counter.
+  // Seeing the chat clears its unread counter — unless the main administrator is only looking in on
+  // somebody else's deal: then the server keeps it, and the panel says so.
   const unread = data?.contact.unread ?? 0;
+  const [watching, setWatching] = useState<string | null>(null);
   useEffect(() => {
-    if (contactId && unread > 0 && document.visibilityState === "visible") void api(`/api/crm/chats/${contactId}/read`, { method: "POST" }).catch(() => {});
-  }, [contactId, unread]);
+    if (!contactId || unread === 0 || document.visibilityState !== "visible") return;
+    void api<{ ok: true; kept?: boolean }>(`/api/crm/chats/${contactId}/read?lead=${encodeURIComponent(leadId)}`, { method: "POST" })
+      .then((r) => setWatching(r.kept ? contactId : null))
+      .catch(() => {});
+  }, [contactId, unread, leadId]);
+  const markRead = () => {
+    if (!contactId) return;
+    void api(`/api/crm/chats/${contactId}/read?force=1`, { method: "POST" }).then(() => refetch()).catch((e) => setError((e as Error).message));
+  };
 
   useLive((e) => {
     if (e.kind === "resync" || e.leadId === leadId || (e.contactId && e.contactId === contactId)) {
@@ -179,6 +188,15 @@ export function LeadPanel({ leadId, onClose, onOpenLead, onGone }: { leadId: str
     <div className="flex h-full min-h-0 bg-white">
       <Info key={data.lead.id} data={data} meta={meta} patch={patch} act={act} onOpenLead={onOpenLead} onClose={onClose} onGone={onGone} error={error} />
       <div className="flex min-w-0 flex-1 flex-col border-l border-gray-200">
+        {watching === data.contact.id && data.contact.unread > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-sky-200 bg-sky-50 px-4 py-2 text-xs text-sky-900">
+            <span>
+              Вы смотрите чат как администратор: {data.contact.unread === 1 ? "новое сообщение остаётся непрочитанным" : `новые сообщения (${data.contact.unread}) остаются непрочитанными`}
+              {" "}для {meta.users.find((u) => u.id === data.lead.responsibleId)?.name ?? "менеджера"}. Ответ в чат отметит их прочитанными.
+            </span>
+            <button type="button" onClick={markRead} className="shrink-0 font-medium underline hover:text-sky-950">Отметить прочитанными</button>
+          </div>
+        )}
         <Feed chatKey={leadId} messages={messages} events={data.events} hasMore={hasMore} loadingMore={loadingMore} onLoadMore={loadMore} onRetry={retry} previews={previews} onOpenArchive={data.connected ? () => setArchive(true) : undefined} />
         <Composer
           key={data.contact.id}

@@ -3,20 +3,23 @@
  * hours of their shifts, and bonuses for reaching the plan of a calendar week and of a
  * calendar month. Pure arithmetic over days ("YYYY-MM-DD", Almaty) — no database here.
  *
- * A week is Monday–Sunday and is counted whole, also when it crosses two months: that is how
- * it is paid. A month is counted by its own days. So a prepayment on the last days of one week
- * and the rest of the money in the next week land in two weekly plans but, inside one month,
+ * Pay is handed over four times a month, and that is what a "week" means here: the 1st–7th,
+ * the 8th–14th, the 15th–21st, and the 22nd to the month's last day. The four weeks make up the
+ * month exactly, so a month's pay is the sum of its weeks plus what the monthly plan adds at the
+ * end. A prepayment on the 7th and the rest of the money on the 8th land in two weekly plans but
  * in the same monthly plan.
  *
  * Shifts are paid from a monthly salary: the salary is what a full month of shifts by the norm
  * earns (say, 12 hours on each of Monday–Saturday), so one hour is worth salary ÷ the month's
- * norm of hours — a little more in a short month, a little less in a long one.
+ * norm of hours — a little more in a short month, a little less in a long one. The school's
+ * holidays (31 December, 1 January, 8 March) are not part of the norm, so they raise the hour's
+ * worth in their month; every other day of the norm is an ordinary working day.
  *
  * Plans are set by hand for each period and belong to that period only. A weekly plan pays a
  * fixed amount once it is reached. A monthly plan can pay a fixed amount, or raise the share of
  * sales for every payment of that month (6% → 8%), or both.
  */
-import { addDays, startOfWeek, weekdayOf } from "./time";
+import { addDays, weekdayOf } from "./time";
 
 export interface PayTerms {
   /** First day these terms apply. */
@@ -32,7 +35,7 @@ export interface PayTerms {
 }
 
 export interface PayPlan {
-  /** "YYYY-MM" for a month, the Monday for a week. */
+  /** "YYYY-MM" for a month, the first day of a pay week ("YYYY-MM-01", "-08", "-15", "-22") for a week. */
   period: string;
   /** Money to receive on the person's sales in the period. */
   target: number;
@@ -64,11 +67,15 @@ export function monthDays(key: string): { first: string; last: string } {
   return { first, last: addDays(nextFirst, -1) };
 }
 
-/** A month's norm under the terms: how many shifts and how many minutes the salary stands for. */
+/** The only days the school treats as holidays, "MM-DD". Nobody is expected at work; a shift worked then is paid as an extra one. */
+export const HOLIDAYS = ["12-31", "01-01", "03-08"];
+export const isHoliday = (day: string) => HOLIDAYS.includes(day.slice(5));
+
+/** A month's norm under the terms: how many shifts and how many minutes the salary stands for. Holidays are left out. */
 export function monthNorm(t: Pick<PayTerms, "normMinutes" | "normDays">, key: string): { shifts: number; minutes: number } {
   const { first, last } = monthDays(key);
   let shifts = 0;
-  for (let d = first; d <= last; d = addDays(d, 1)) if (t.normDays.includes(weekdayOf(d))) shifts++;
+  for (let d = first; d <= last; d = addDays(d, 1)) if (t.normDays.includes(weekdayOf(d)) && !isHoliday(d)) shifts++;
   return { shifts, minutes: shifts * t.normMinutes };
 }
 
@@ -144,14 +151,10 @@ function slice(facts: PayFacts, terms: PayTerms[], shiftPay: Map<string, number>
 }
 
 export interface WeekPay extends PaySlice {
-  /** The Monday: the week's key for plans and payouts. */
+  /** The week's first day: its key for plans and payouts. */
   period: string;
   /** What is paid for this week: share of sales, shifts and the weekly bonus. */
   total: number;
-  /** The week ends inside the month on screen, so its bonus counts in that month's total. */
-  endsInMonth: boolean;
-  /** Part of the week belongs to a neighbouring month. */
-  crossesMonth: boolean;
   current: boolean;
 }
 
@@ -159,7 +162,7 @@ export interface MonthPay extends PaySlice {
   /** "YYYY-MM". */
   key: string;
   weeks: WeekPay[];
-  /** Weekly bonuses of the weeks that end in this month. */
+  /** Weekly bonuses of the month's four weeks. */
   weekBonuses: number;
   /** The raised share of the month's plan (800 = 8%); 0 when the plan has none. */
   raisedBp: number;
@@ -169,23 +172,31 @@ export interface MonthPay extends PaySlice {
   raise: number;
   /** Paid at the end of the month on top of the weeks: the monthly bonus and the raise. */
   monthEnd: number;
-  /** Share of sales + shifts + weekly bonuses + the month-end part. */
+  /** Share of sales + shifts + weekly bonuses + the month-end part: the four weeks and what the monthly plan adds. */
   total: number;
+}
+
+/** The days of the month that start a pay week. */
+const WEEK_STARTS = ["01", "08", "15", "22"];
+
+/** The month's four pay weeks: 1–7, 8–14, 15–21 and 22 to the last day. */
+export function payWeeks(key: string): { from: string; to: string }[] {
+  const { last } = monthDays(key);
+  return WEEK_STARTS.map((d, i) => ({ from: `${key}-${d}`, to: i === 3 ? last : `${key}-${String(Number(d) + 6).padStart(2, "0")}` }));
+}
+
+/** The pay week a day belongs to. */
+export function payWeekOf(day: string): { from: string; to: string } {
+  return payWeeks(day.slice(0, 7)).find((w) => w.from <= day && day <= w.to)!;
 }
 
 const planOf = (plans: PayPlan[], period: string) => plans.find((p) => p.period === period);
 
-export function weekPay(facts: PayFacts, terms: PayTerms[], plans: PayPlan[], monday: string, today: string, monthKey?: string, shiftPay = shiftPayByDay(facts.shifts, terms)): WeekPay {
-  const sunday = addDays(monday, 6);
-  const s = slice(facts, terms, shiftPay, planOf(plans, monday), monday, sunday, today);
-  return {
-    ...s,
-    period: monday,
-    total: s.commission + s.shiftPay + s.bonus,
-    endsInMonth: monthKey ? sunday.slice(0, 7) === monthKey : true,
-    crossesMonth: monday.slice(0, 7) !== sunday.slice(0, 7),
-    current: monday <= today && today <= sunday,
-  };
+/** One pay week, named by its first day (any day of the week works too). */
+export function weekPay(facts: PayFacts, terms: PayTerms[], plans: PayPlan[], start: string, today: string, shiftPay = shiftPayByDay(facts.shifts, terms)): WeekPay {
+  const { from, to } = payWeekOf(start);
+  const s = slice(facts, terms, shiftPay, planOf(plans, from), from, to, today);
+  return { ...s, period: from, total: s.commission + s.shiftPay + s.bonus, current: from <= today && today <= to };
 }
 
 export function monthPay(facts: PayFacts, terms: PayTerms[], plans: PayPlan[], key: string, today: string): MonthPay {
@@ -193,9 +204,8 @@ export function monthPay(facts: PayFacts, terms: PayTerms[], plans: PayPlan[], k
   const shiftPay = shiftPayByDay(facts.shifts, terms);
   const plan = planOf(plans, key);
   const s = slice(facts, terms, shiftPay, plan, first, last, today);
-  const weeks: WeekPay[] = [];
-  for (let monday = startOfWeek(first); monday <= last; monday = addDays(monday, 7)) weeks.push(weekPay(facts, terms, plans, monday, today, key, shiftPay));
-  const weekBonuses = weeks.reduce((sum, w) => sum + (w.endsInMonth ? w.bonus : 0), 0);
+  const weeks = payWeeks(key).map((w) => weekPay(facts, terms, plans, w.from, today, shiftPay));
+  const weekBonuses = weeks.reduce((sum, w) => sum + w.bonus, 0);
   // The raise: every payment of the month counted again at the higher share; the difference is paid at the month's end.
   const raisedBp = s.plan > 0 ? (plan?.raisedBp ?? 0) : 0;
   let raiseSize = 0;
@@ -214,17 +224,17 @@ export function monthPay(facts: PayFacts, terms: PayTerms[], plans: PayPlan[], k
 /** 600 → "6", 650 → "6,5". */
 export const fmtPct = (bp: number) => (bp / 100).toLocaleString("ru-RU", { maximumFractionDigits: 2 });
 
-/** Days a person may fill in themself: the current month and the week before this one (it is paid after it ends), up to today. */
+/** Days a person may fill in themself: the current month, and in its first week also the last week of the month before (it is paid after it ends) — up to today. */
 export function ownShiftWindow(today: string): { from: string; to: string } {
-  const lastWeek = addDays(startOfWeek(today), -7);
   const monthStart = `${today.slice(0, 7)}-01`;
-  return { from: lastWeek < monthStart ? lastWeek : monthStart, to: today };
+  const from = today <= `${today.slice(0, 7)}-07` ? payWeekOf(addDays(monthStart, -1)).from : monthStart;
+  return { from, to: today };
 }
 
 /** Shifts are entered on a 15-minute grid and last at least half an hour. */
 export const SHIFT_STEP = 15;
 export const SHIFT_MIN_LENGTH = 30;
 
-/** "2026-12" or a Monday "2026-12-14": what a plan or a payout is for. */
+/** "2026-12" or the first day of a pay week, "2026-12-15": what a plan or a payout is for. */
 export const isMonthKey = (s: string) => /^\d{4}-(0[1-9]|1[0-2])$/.test(s);
-export const isWeekKey = (s: string) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(`${s}T00:00:00Z`)) && weekdayOf(s) === 1;
+export const isWeekKey = (s: string) => isMonthKey(s.slice(0, 7)) && s.length === 10 && WEEK_STARTS.includes(s.slice(8)) && s[7] === "-";

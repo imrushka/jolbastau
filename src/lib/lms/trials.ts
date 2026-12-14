@@ -300,8 +300,8 @@ const outcomeOf = (state: TrialState): TrialOutcome | null => (state === "DONE" 
 
 /**
  * Writes the mark of a trial: the client came, did not come, or — taking a mark back — nothing yet.
- * With either mark the trial is closed: the teacher's time is recorded for pay (they were there
- * in both cases) and the task that asked for the mark is done.
+ * Only a trial the client came to is a conducted lesson: the teacher's time is recorded for pay
+ * then, and not for a no-show. Either mark closes the task that asked for it.
  */
 async function writeOutcomeTx(tx: Db, l: MarkedTrial, outcome: TrialOutcome | null, reason: NoShowReason | null, authorId: string | null, summary: string): Promise<void> {
   if (outcome === null) {
@@ -309,16 +309,20 @@ async function writeOutcomeTx(tx: Db, l: MarkedTrial, outcome: TrialOutcome | nu
     await tx.lesson.update({ where: { id: l.id }, data: { cardSubmittedAt: null, cardSubmittedById: null, paidMinutes: null, paidRate: null, noShowAt: null, noShowReason: null, outcomeAskedAt: null } });
     await tx.attendance.updateMany({ where: { lessonId: l.id }, data: { status: "EXPECTED" } });
   } else {
-    const teacher = l.paidMinutes == null && l.teacherId ? await tx.teacher.findUnique({ where: { id: l.teacherId }, select: { hourlyRate: true } }) : null;
+    const held = outcome === "HELD";
+    const teacher = held && l.paidMinutes == null && l.teacherId ? await tx.teacher.findUnique({ where: { id: l.teacherId }, select: { hourlyRate: true } }) : null;
     await tx.lesson.update({
       where: { id: l.id },
-      data: {
-        cardSubmittedAt: l.cardSubmittedAt ?? new Date(),
-        cardSubmittedById: authorId,
-        ...(teacher ? { paidMinutes: Math.round((l.endsAt.getTime() - l.startsAt.getTime()) / 60_000), paidRate: teacher.hourlyRate } : {}),
-        noShowAt: outcome === "NO_SHOW" ? new Date() : null,
-        noShowReason: outcome === "NO_SHOW" ? reason : null,
-      },
+      data: held
+        ? {
+            cardSubmittedAt: l.cardSubmittedAt ?? new Date(),
+            cardSubmittedById: authorId,
+            ...(teacher ? { paidMinutes: Math.round((l.endsAt.getTime() - l.startsAt.getTime()) / 60_000), paidRate: teacher.hourlyRate } : {}),
+            noShowAt: null,
+            noShowReason: null,
+          }
+        // No trial was conducted: nothing for payroll, also when a "held" mark is corrected to "did not come".
+        : { cardSubmittedAt: null, cardSubmittedById: null, paidMinutes: null, paidRate: null, noShowAt: new Date(), noShowReason: reason },
     });
     await tx.attendance.updateMany({ where: { lessonId: l.id }, data: { status: outcome === "HELD" ? "PRESENT" : "ABSENT" } });
     if (l.leadId) {

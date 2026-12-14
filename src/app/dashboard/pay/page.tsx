@@ -2,7 +2,7 @@ import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { requireSection, ROLE_LABEL } from "@/lib/lms/access";
-import { fmtPct, hourRate, monthNorm, ownShiftWindow, termsOn, type PayPlan, type PayTerms } from "@/lib/lms/pay";
+import { fmtPct, hourRate, isHoliday, monthDays, monthNorm, ownShiftWindow, termsOn, type PayPlan, type PayTerms } from "@/lib/lms/pay";
 import { loadPay, type PayoutRow } from "@/lib/lms/pay-data";
 import { monthRange } from "@/lib/lms/payroll";
 import { addDays, fmtHours, fmtMoney, hoursNumber, timeToMinutes, todayLocal, weekdayOf, WEEKDAY_SHORT } from "@/lib/lms/time";
@@ -121,17 +121,17 @@ export default async function PayPage({ searchParams }: PageProps<"/dashboard/pa
   const monthName = range.label.replace(/\s*г\.$/, "");
   const name = person.name ?? person.email ?? "—";
 
-  // The sheet covers whole weeks; a person fills in their own recent days, the administrator any day up to today.
+  // The sheet goes by the month's pay weeks; a person fills in their own recent days, the administrator any day up to today.
   const own = ownShiftWindow(today);
   const workDays = branch?.workDays ?? [1, 2, 3, 4, 5, 6];
   // Newest first: the week that is running is the one people open the page for. Weeks that have not begun are left out.
   const weeks: ShiftWeek[] = m.weeks.filter((w) => w.from <= today).reverse().map((w) => ({
     title: `${fmtSpan(w.from, w.to)}${w.current ? " · эта неделя" : ""}`,
-    days: Array.from({ length: 7 }, (_, i) => {
+    days: Array.from({ length: Number(w.to.slice(8)) - Number(w.from.slice(8)) + 1 }, (_, i) => {
       const day = addDays(w.from, i);
       const s = view.shifts.get(day);
       return {
-        day, weekday: WEEKDAY_SHORT[weekdayOf(day) - 1], label: fmtDay(day), dayOff: !workDays.includes(weekdayOf(day)),
+        day, weekday: WEEKDAY_SHORT[weekdayOf(day) - 1], label: fmtDay(day), dayOff: !workDays.includes(weekdayOf(day)), holiday: isHoliday(day),
         otherMonth: day.slice(0, 7) !== m.key, today: day === today,
         locked: day > today ? "ещё не наступил" : !admin && day < own.from ? "закрыт" : null,
         shift: s ? [s.fromMin, s.toMin] : null,
@@ -152,6 +152,9 @@ export default async function PayPage({ searchParams }: PageProps<"/dashboard/pa
   const paidTotal = view.payouts.reduce((sum, p) => sum + p.amount, 0);
   const monthEndRows = paidFor(m.key);
   const formDays = latest?.normDays ?? workDays;
+  // Holidays that fall on a day of the norm this month: they make the month's norm shorter.
+  const holidays: string[] = [];
+  if (t) for (let d = monthDays(m.key).first; d <= monthDays(m.key).last; d = addDays(d, 1)) if (isHoliday(d) && t.normDays.includes(weekdayOf(d))) holidays.push(fmtDay(d));
 
   return (
     <>
@@ -210,7 +213,7 @@ export default async function PayPage({ searchParams }: PageProps<"/dashboard/pa
       </div>
 
       <h2 className="mb-1 text-base font-semibold text-gray-900">Выплаты по неделям</h2>
-      <p className="mb-3 text-sm text-gray-500">Неделя — с понедельника по воскресенье, считается целиком и выплачивается после её окончания. В план недели идут деньги, которые пришли в эту неделю: предоплата и остаток могут попасть в разные недели.</p>
+      <p className="mb-3 text-sm text-gray-500">Месяц делится на четыре недели выплат: 1–7, 8–14, 15–21 и с 22-го до конца месяца. Неделя выплачивается после её окончания. В план недели идут деньги, которые пришли в эти дни: предоплата и остаток могут попасть в разные недели, но в один месяц.</p>
       <Table head={["Неделя", "Пришло по продажам", "Процент", "Смены", "Бонус недели", "К выплате", "Выплачено"]}>
         {m.weeks.map((w) => (
           <tr key={w.from} className={w.current ? "bg-emerald-50/50" : ""}>
@@ -218,7 +221,6 @@ export default async function PayPage({ searchParams }: PageProps<"/dashboard/pa
               <span className="font-medium text-gray-900">{fmtSpan(w.from, w.to)}</span>
               {w.current && <span className="ml-2"><Badge tone="green">идёт</Badge></span>}
               {!w.current && w.open && <span className="ml-2"><Badge>впереди</Badge></span>}
-              {w.crossesMonth && <span className="block text-xs text-gray-400">на стыке месяцев</span>}
             </Td>
             <Td>
               <span className="tabular-nums">{fmtMoney(w.sales)}</span>
@@ -256,14 +258,12 @@ export default async function PayPage({ searchParams }: PageProps<"/dashboard/pa
           {(m.monthEnd > 0 || monthEndRows.length > 0) && <Payouts admin={admin} userId={person.id} period={m.key} total={m.monthEnd} closed={!m.open} rows={monthEndRows} today={today} />}
         </div>
       )}
-      <p className="mb-8 mt-3 text-sm text-gray-500">
-        {m.weeks.some((w) => w.crossesMonth) && "Неделя на стыке месяцев выплачивается целиком; в итог месяца входят процент и смены только за его дни, а бонус такой недели — в тот месяц, где она заканчивается."}
-      </p>
+      <p className="mb-8 mt-3 text-sm text-gray-500">Итог месяца — это четыре недели{m.plan > 0 ? " и то, что добавляет план месяца" : ""}.</p>
 
       <h2 className="mb-1 text-base font-semibold text-gray-900">Смены</h2>
       <p className="mb-3 text-sm text-gray-500">
         Включите день и потяните края полосы: с какого по какое время шла смена. Выходные филиала отмечаются так же.
-        {norm && t ? ` Оклад ${fmtMoney(t.salary)} — это ${norm.shifts} смен по ${hoursNumber(t.normMinutes)} ч в этом месяце, то есть ≈ ${fmtMoney(rate)} за час; платится за отработанные часы.` : ""}
+        {norm && t ? ` Оклад ${fmtMoney(t.salary)} — это ${norm.shifts} смен по ${hoursNumber(t.normMinutes)} ч в этом месяце, то есть ≈ ${fmtMoney(rate)} за час; платится за отработанные часы.${holidays.length ? ` Праздник${holidays.length > 1 ? "и" : ""} (${holidays.join(", ")}) в норму не вход${holidays.length > 1 ? "ят" : "ит"}.` : ""}` : ""}
         {!admin && ` Свои дни можно менять с ${fmtDay(own.from)} по сегодня; более ранние правит администратор.`}
       </p>
       <div className="mb-8">
@@ -310,7 +310,7 @@ export default async function PayPage({ searchParams }: PageProps<"/dashboard/pa
                   <Field label="Оклад за полный месяц смен, ₸" hint="платится по отработанным часам: час стоит оклад ÷ часы месяца по норме">
                     <input name="salary" inputMode="numeric" defaultValue={latest?.salary || ""} placeholder="0" className={inputCls} />
                   </Field>
-                  <Field label="Часов в смене" hint="норма одной смены">
+                  <Field label="Часов в смене" hint="норма одной смены; 31 декабря, 1 января и 8 марта в норму не входят">
                     <input name="normHours" inputMode="decimal" defaultValue={latest ? hoursNumber(latest.normMinutes) : hoursNumber(usual[1] - usual[0])} className={inputCls} />
                   </Field>
                   <fieldset className="flex flex-col gap-1.5">

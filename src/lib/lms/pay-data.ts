@@ -1,6 +1,6 @@
 import { prisma } from "@/lib/prisma";
-import { commissionOf, monthDays, monthPay, termsOn, type MonthPay, type PayPlan, type PayTerms } from "./pay";
-import { addDays, parseLocal, startOfWeek, todayLocal } from "./time";
+import { commissionOf, monthDays, monthPay, payWeeks, termsOn, type MonthPay, type PayPlan, type PayTerms } from "./pay";
+import { addDays, parseLocal, todayLocal } from "./time";
 
 export interface PayRow {
   id: string;
@@ -15,7 +15,7 @@ export interface PayRow {
 
 export interface PayoutRow {
   id: string;
-  /** A week's Monday, or the month ("YYYY-MM") for the month-end part. */
+  /** A pay week's first day, or the month ("YYYY-MM") for the month-end part. */
   period: string;
   amount: number;
   paidDay: string;
@@ -28,14 +28,14 @@ export interface PayView {
   terms: (PayTerms & { id: string })[];
   /** The terms in force today, or on the month's last day for a month that is over. */
   current: PayTerms | null;
-  /** The plans of the month and of its weeks, where set. */
+  /** The plans of the month and of its four weeks, where set. */
   plans: PayPlan[];
   /** Money already handed over for the weeks on screen and for the month's end. */
   payouts: PayoutRow[];
-  /** Money received on the person's sales in the weeks on screen. */
+  /** Money received on the person's sales in the month. */
   payments: PayRow[];
   shifts: Map<string, { fromMin: number; toMin: number }>;
-  /** The whole weeks that cover the month. */
+  /** The month's first and last day. */
   from: string;
   to: string;
   today: string;
@@ -43,14 +43,8 @@ export interface PayView {
 
 /** A person's month: what came in on their sales, their shifts, and what that earns under their terms and plans. */
 export async function loadPay(userId: string, key: string, today = todayLocal()): Promise<PayView> {
-  const { first, last } = monthDays(key);
-  const from = startOfWeek(first);
-  const to = addDays(startOfWeek(last), 6);
-  const periods = [key];
-  for (let monday = from; monday <= to; monday = addDays(monday, 7)) periods.push(monday);
-  // Shifts of both months a border week touches: a day is paid from its own month's running total.
-  const shiftsFrom = `${from.slice(0, 7)}-01`;
-  const shiftsTo = monthDays(to.slice(0, 7)).last;
+  const { first: from, last: to } = monthDays(key);
+  const periods = [key, ...payWeeks(key).map((w) => w.from)];
   const [terms, plans, payouts, payments, shifts] = await Promise.all([
     prisma.payTerms.findMany({ where: { userId }, orderBy: { fromDay: "asc" } }),
     prisma.payPlan.findMany({ where: { userId, period: { in: periods } } }),
@@ -60,7 +54,7 @@ export async function loadPay(userId: string, key: string, today = todayLocal())
       include: { sale: { select: { id: true, packageName: true, student: { select: { name: true } } } } },
       orderBy: { createdAt: "asc" },
     }),
-    prisma.shift.findMany({ where: { userId, day: { gte: shiftsFrom, lte: shiftsTo } } }),
+    prisma.shift.findMany({ where: { userId, day: { gte: from, lte: to } } }),
   ]);
   const rows: PayRow[] = payments.map((p) => {
     const day = todayLocal(p.createdAt);
@@ -71,8 +65,8 @@ export async function loadPay(userId: string, key: string, today = todayLocal())
     terms, plans, key, today,
   );
   return {
-    month, terms, plans, current: termsOn(terms, today < last ? (today > first ? today : first) : last), payments: rows,
+    month, terms, plans, current: termsOn(terms, today < to ? (today > from ? today : from) : to), payments: rows,
     payouts: payouts.map((p) => ({ id: p.id, period: p.period, amount: p.amount, paidDay: p.paidDay, note: p.note })),
-    shifts: new Map(shifts.filter((s) => s.day >= from && s.day <= to).map((s) => [s.day, { fromMin: s.fromMin, toMin: s.toMin }])), from, to, today,
+    shifts: new Map(shifts.map((s) => [s.day, { fromMin: s.fromMin, toMin: s.toMin }])), from, to, today,
   };
 }

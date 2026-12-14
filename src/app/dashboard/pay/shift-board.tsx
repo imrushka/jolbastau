@@ -19,6 +19,8 @@ export interface ShiftDay {
   label: string;
   /** The branch does not work on this weekday. */
   dayOff: boolean;
+  /** One of the school's holidays: not part of the month's norm. */
+  holiday?: boolean;
   otherMonth: boolean;
   today: boolean;
   /** Why the day cannot be changed; null = it can. */
@@ -165,9 +167,9 @@ function Row({ d, value, onToggle, onDraft, onCommit, onNudge }: {
         <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${on ? "translate-x-5" : ""}`} />
       </button>
       <p className="min-w-0 text-sm leading-tight">
-        <span className={`font-semibold ${d.dayOff ? "text-red-600" : "text-gray-900"}`}>{d.weekday}</span>{" "}
+        <span className={`font-semibold ${d.dayOff || d.holiday ? "text-red-600" : "text-gray-900"}`}>{d.weekday}</span>{" "}
         <span className={d.today ? "rounded bg-gray-900 px-1 py-px font-medium text-white" : "text-gray-600"}>{d.label}</span>
-        {d.dayOff && <span className="block text-[11px] leading-tight text-gray-400">выходной филиала</span>}
+        {d.holiday ? <span className="block text-[11px] leading-tight text-gray-400">праздник</span> : d.dayOff && <span className="block text-[11px] leading-tight text-gray-400">выходной филиала</span>}
       </p>
       <p className={`whitespace-nowrap text-right text-sm sm:order-last ${on ? "text-gray-900" : "text-gray-400"}`}>
         {on ? <><span className="font-medium tabular-nums">{time(value[0])}–{time(value[1])}</span> <span className="text-gray-500">· {hoursNumber(value[1] - value[0])} ч</span></> : d.locked ?? "нет смены"}
