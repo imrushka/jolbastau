@@ -75,7 +75,7 @@ export default async function TasksPage({ searchParams }: PageProps<"/dashboard/
                     {t.body && <p className="mt-1 text-xs leading-relaxed text-gray-600">{t.body}</p>}
                     <div className="mt-2 flex flex-wrap gap-x-3 text-xs">
                       {t.lesson && <Link href={`/dashboard/lessons/${t.lesson.id}`} className="text-gray-900 underline">Занятие</Link>}
-                      {t.group && <Link href={`/dashboard/groups/${t.group.id}`} className="text-gray-900 underline">Группа «{t.group.name}»</Link>}
+                      {t.group && <Link href={`/dashboard/groups/${t.group.id}`} className="text-gray-900 underline">{t.group.name}</Link>}
                     </div>
                     <p className="mt-2 text-[11px] text-gray-400">
                       {fmtDateTime(t.createdAt)}{t.author?.name && ` · ${t.author.name}`}

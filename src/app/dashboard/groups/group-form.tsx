@@ -4,7 +4,7 @@ import { useState } from "react";
 import { createGroup } from "../_actions/groups";
 import { Select } from "../_ui/controls";
 import { ActionForm, SubmitButton } from "../_ui/form";
-import { Field, inputCls } from "../_ui/ui";
+import { Field } from "../_ui/ui";
 import { ScheduleBuilder } from "./schedule-builder";
 
 interface Named { id: string; name: string }
@@ -34,9 +34,7 @@ export function GroupForm({
   return (
     <ActionForm action={createGroup}>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Название группы">
-          <input name="name" required className={inputCls} placeholder="Теория · Декабрь · вечер" />
-        </Field>
+        <p className="text-sm text-gray-500 sm:col-span-2">Название группа получит сама: «Группа» и следующий номер по порядку.</p>
         {fixedBranchId ? (
           <input type="hidden" name="branchId" value={fixedBranchId} />
         ) : (

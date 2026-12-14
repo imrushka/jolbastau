@@ -108,8 +108,8 @@ export default async function StudentHistoryPage({ params, searchParams }: PageP
     ev.push({ at: r.createdAt, kind: "money", title: `Возврат часов на ${fmtMoney(r.amount)}`, detail: `${[r.theoryMinutes && `теория ${fmtHours(r.theoryMinutes)}`, r.drivingClasses && `вождение ${r.drivingClasses} ч`].filter(Boolean).join(", ")}${r.reason ? ` · ${r.reason}` : ""}${by(r.author?.name)}` });
   }
   for (const m of student.memberships) {
-    ev.push({ at: m.joinedAt, kind: "study", title: `Записан в группу «${m.group.name}»` });
-    if (m.leftAt) ev.push({ at: m.leftAt, kind: "study", title: `Вышел из группы «${m.group.name}»` });
+    ev.push({ at: m.joinedAt, kind: "study", title: `Записан в «${m.group.name}»` });
+    if (m.leftAt) ev.push({ at: m.leftAt, kind: "study", title: `Вышел из «${m.group.name}»` });
   }
   const past = student.attendances.filter((a) => a.lesson.startsAt <= now);
   for (const a of past) {

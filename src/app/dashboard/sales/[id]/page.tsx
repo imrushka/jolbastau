@@ -82,7 +82,7 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
             {state.status === "CANCELLED" && <p className="mt-2 rounded-lg bg-gray-100 px-3 py-2 text-sm text-gray-700">Отменён {fmtDateTime(sale.cancelledAt!)}: {sale.cancelReason}</p>}
             {state.status === "PREPAID" && (
               <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
-                Предоплата: клиент должен доплатить {fmtMoney(state.due)}{sale.theoryFormat === "OFFLINE" ? (group ? ` до начала группы «${group.name}» (${fmtDate(group.firstLessonAt)})` : " до начала занятий в группе") : ""}.
+                Предоплата: клиент должен доплатить {fmtMoney(state.due)}{sale.theoryFormat === "OFFLINE" ? (group ? ` до начала занятий («${group.name}», ${fmtDate(group.firstLessonAt)})` : " до начала занятий в группе") : ""}.
               </p>
             )}
           </Card>

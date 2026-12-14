@@ -9,7 +9,7 @@ import { addGroupLesson, addStudentToGroup, deleteGroup, removeStudentFromGroup,
 import { DateInput, Select, TimeInput } from "../../_ui/controls";
 import { ActionForm, ConfirmButton, SubmitButton } from "../../_ui/form";
 import { RoomField, SelectField } from "../../_ui/pickers";
-import { Badge, Card, Field, inputCls, LinkButton, PageHeader } from "../../_ui/ui";
+import { Badge, Card, inputCls, LinkButton, PageHeader } from "../../_ui/ui";
 
 export default async function GroupPage({ params }: PageProps<"/dashboard/groups/[id]">) {
   const { id } = await params;
@@ -238,7 +238,6 @@ export default async function GroupPage({ params }: PageProps<"/dashboard/groups
         <Card title="Настройки группы" className="h-fit">
           <ActionForm action={updateGroup}>
             <input type="hidden" name="id" value={group.id} />
-            <Field label="Название"><input name="name" defaultValue={group.name} required className={inputCls} /></Field>
             <SelectField label="Преподаватель" name="teacherId" options={teachers} value={group.teacherId} required={false} placeholder="— не назначен —" />
             <RoomField rooms={rooms} value={group.roomId} />
             <p className="text-xs text-gray-500">Смена преподавателя или аудитории применяется ко всем будущим занятиям (с проверкой занятости).</p>

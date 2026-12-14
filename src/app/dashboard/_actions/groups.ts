@@ -106,10 +106,12 @@ export const createGroup = formAction(async (fd) => {
     await assertBookable({ branchId, slots, teacherId, roomId: room.id }, tx);
     const g = await tx.group.create({
       data: {
-        name: req(fd, "name", "Название"), branchId, teacherId, roomId: room.id,
+        name: "", branchId, teacherId, roomId: room.id,
         totalMinutes: THEORY_COURSE_MIN, firstLessonAt: slots[0].startsAt, durationMin: plan[0].minutes, weekdays: [], lessonCount: plan.length,
       },
     });
+    // The system names groups itself: the next number, never reused, so two groups cannot share a name.
+    await tx.group.update({ where: { id: g.id }, data: { name: `Группа ${g.number}` } });
     await tx.lesson.createMany({
       data: slots.map((s) => ({ type: "THEORY" as const, startsAt: s.startsAt, endsAt: s.endsAt, branchId, roomId: room.id, teacherId, groupId: g.id })),
     });
@@ -178,7 +180,7 @@ export const replanGroup = formAction(async (fd) => {
   redirect(`/dashboard/groups/${groupId}`);
 });
 
-/** Rename, assign/replace the teacher, or move the remaining lessons to another room. */
+/** Assign/replace the teacher, or move the remaining lessons to another room. The name is the system's. */
 export const updateGroup = formAction(async (fd) => {
   const viewer = await requireRole("ADMIN", "BRANCH_MANAGER");
   const group = await prisma.group.findUniqueOrThrow({ where: { id: req(fd, "id", "id") } });
@@ -200,7 +202,7 @@ export const updateGroup = formAction(async (fd) => {
       },
       tx,
     );
-    await tx.group.update({ where: { id: group.id }, data: { name: req(fd, "name", "Название"), teacherId, roomId: room.id } });
+    await tx.group.update({ where: { id: group.id }, data: { teacherId, roomId: room.id } });
     await tx.lesson.updateMany({ where: { id: { in: future.map((l) => l.id) } }, data: { teacherId, roomId: room.id } });
     await syncOverbookedTasks(tx, { groupId: group.id }, viewer.id);
   });
@@ -248,7 +250,7 @@ export const addStudentToGroup = formAction(async (fd) => {
       throw new UserError(`Группа заполнена: аудитория «${group.room.name}» вмещает ${group.room.capacity}`);
     }
     if (current && !canManageBranch(viewer, current.group.branchId)) {
-      throw new UserError(`Студент сейчас в группе «${current.group.name}» другого филиала — его должен убрать менеджер того филиала`);
+      throw new UserError(`Студент сейчас в «${current.group.name}» другого филиала — его должен убрать менеджер того филиала`);
     }
 
     const now = new Date();
@@ -279,7 +281,7 @@ export const addStudentToGroup = formAction(async (fd) => {
     const moved = current ? ` Переведён(а) из «${current.group.name}».` : "";
     const ahead = future.reduce((n, l) => n + minutesBetween(l.startsAt, l.endsAt), 0);
     const short = ahead > available ? ` Внимание: оплачено ${fmtHours(available)}, а в группе впереди ${fmtHours(ahead)}.` : "";
-    return `В группу «${group.name}» записан(а): ${student.name}.${moved}${short}`;
+    return `${group.name}: записан(а) ${student.name}.${moved}${short}`;
   });
   refresh();
   return { message: result };

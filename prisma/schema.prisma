@@ -214,6 +214,8 @@ model Student {
 
 model Group {
   id        String  @id @default(cuid())
+  /// Given by the system and never reused; the name is «Группа N».
+  number    Int     @unique @default(autoincrement())
   name      String
   branchId  String
   branch    Branch  @relation(fields: [branchId], references: [id], onDelete: Restrict)

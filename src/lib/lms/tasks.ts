@@ -17,7 +17,7 @@ export async function syncOverbookedTasks(db: Db, where: { roomId?: string; grou
     await db.task.create({
       data: {
         kind: "OVERBOOKED",
-        title: `Группа «${g.name}» переполнена: ${size} студентов при ${g.room.capacity} местах`,
+        title: `${g.name} переполнена: ${size} студентов при ${g.room.capacity} местах`,
         body: `Аудитория «${g.room.name}» теперь вмещает ${g.room.capacity}. Переведите ${size - g.room.capacity} студент(ов) в другую группу или выберите аудиторию побольше.`,
         branchId: g.branchId,
         groupId: g.id,
