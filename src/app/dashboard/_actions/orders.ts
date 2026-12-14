@@ -8,8 +8,8 @@ import { emit } from "@/lib/crm/bus";
 import { cancelOrder, cancelPayment, currentPriceList, launchCert, lockSale, receiveCert, recordPayment, resolveLead, syncLead } from "@/lib/lms/orders";
 import { MIN_PAYMENT, orderState, parsePrices, priceOrder, type OrderInput, type PriceData } from "@/lib/lms/pricing";
 import { THEORY_COURSE_MIN } from "@/lib/lms/schedule";
-import { fmtMoney, parseLocal, todayLocal } from "@/lib/lms/time";
-import { bool, formAction, int, opt, req, str, UserError } from "./util";
+import { fmtDate, fmtMoney, parseLocal, todayLocal } from "@/lib/lms/time";
+import { bool, date, formAction, int, opt, req, str, UserError } from "./util";
 
 const METHODS = ["KASPI", "KASPI_RED", "CASH", "CARD", "OTHER"] as const;
 const method = (fd: FormData) => METHODS.find((m) => m === str(fd, "payMethod")) ?? "KASPI";
@@ -167,7 +167,8 @@ export const updateOrder = formAction(async (fd) => {
     if (viewer.role === "BRANCH_MANAGER") assertBranch(viewer, sale.branch.id);
     const state = orderState(sale);
     if (state.status === "CANCELLED") throw new UserError("Заказ отменён");
-    if (state.status === "PAID") throw new UserError("Заказ оплачен полностью — состав уже не меняется");
+    // A paid order is closed for sellers; those who answer for the branch can still correct a record entered afterwards.
+    if (state.status === "PAID" && !canBackfill(viewer)) throw new UserError("Заказ оплачен полностью — состав уже не меняется");
     const manual = bool(fd, "manualPrice");
     if ((manual || sale.manualPrice) && !canBackfill(viewer)) throw new UserError("Заказ со своей ценой меняет администратор или менеджер филиала");
     const locked = state.paid > 0 && sale.priceList ? { id: sale.priceList.id, data: parsePrices(sale.priceList.data) } : null;
@@ -195,6 +196,42 @@ export const addPayment = formAction(async (fd) => {
   if (leadId) emit({ kind: "lead", leadId });
   refresh();
   return { message: "Оплата принята" };
+});
+
+/**
+ * The real day of a payment, or of the sale itself, for records entered afterwards:
+ * revenue and sales are counted on that day.
+ */
+export const setOrderDate = formAction(async (fd) => {
+  const viewer = await requireRole("ADMIN", "BRANCH_MANAGER");
+  const day = date(fd, "day", "Дата");
+  const today = todayLocal();
+  if (day > today) throw new UserError("Дата не может быть в будущем");
+  if (day < "2020-01-01") throw new UserError("«Дата»: неверная дата");
+  const at = day === today ? new Date() : parseLocal(day, "12:00");
+  const paymentId = opt(fd, "paymentId");
+  const result = await prisma.$transaction(async (tx) => {
+    const payment = paymentId ? await tx.payment.findUnique({ where: { id: paymentId } }) : null;
+    if (paymentId && !payment) throw new UserError("Платёж не найден");
+    const saleId = payment?.saleId ?? req(fd, "saleId", "Заказ");
+    await lockSale(tx, saleId);
+    const sale = await tx.sale.findUnique({ where: { id: saleId } });
+    if (!sale) throw new UserError("Заказ не найден");
+    if (viewer.role === "BRANCH_MANAGER") {
+      if (!sale.branchId) throw new UserError("Заказ без филиала меняет администратор");
+      assertBranch(viewer, sale.branchId);
+    }
+    const was = payment ? payment.createdAt : sale.createdAt;
+    if (todayLocal(was) === day) return null;
+    if (payment) await tx.payment.update({ where: { id: payment.id }, data: { createdAt: at } });
+    else await tx.sale.update({ where: { id: sale.id }, data: { createdAt: at } });
+    const text = payment ? `Дата оплаты ${fmtMoney(payment.amount)} исправлена: ${fmtDate(was)} → ${fmtDate(at)}` : `Дата продажи исправлена: ${fmtDate(was)} → ${fmtDate(at)}`;
+    if (sale.leadId) await tx.leadEvent.create({ data: { leadId: sale.leadId, kind: "FIELD", authorId: viewer.id, text } });
+    return { leadId: sale.leadId, text };
+  });
+  if (result?.leadId) emit({ kind: "lead", leadId: result.leadId });
+  refresh();
+  return result ? { message: result.text } : null;
 });
 
 export const undoPayment = formAction(async (fd) => {

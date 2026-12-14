@@ -5,7 +5,7 @@ import { canSee, requireSection } from "@/lib/lms/access";
 import { CERT_LABEL, certState, contentsText, ORDER_STATUS_LABEL, orderState, parsePrices, PAY_METHODS } from "@/lib/lms/pricing";
 import { sellableBranches } from "@/lib/lms/order-view";
 import { fmtDate, fmtDateTime, fmtMoney, todayLocal } from "@/lib/lms/time";
-import { addPayment, cancelSale, markOrder, undoPayment, updateOrder } from "../../_actions/orders";
+import { addPayment, cancelSale, markOrder, setOrderDate, undoPayment, updateOrder } from "../../_actions/orders";
 import { DateInput, Select } from "../../_ui/controls";
 import { ActionForm, ConfirmButton, SubmitButton } from "../../_ui/form";
 import { Badge, Card, Field, inputCls, PageHeader } from "../../_ui/ui";
@@ -33,10 +33,13 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
   const state = orderState(sale);
   const cert = certState(sale, state.status, sale.branch?.certDays ?? 75);
   const group = sale.student.memberships[0]?.group ?? null;
-  const editable = state.status === "UNPAID" || state.status === "PREPAID";
+  const payable = state.status === "UNPAID" || state.status === "PREPAID";
   const canCancel = (viewer.role === "ADMIN" || viewer.role === "BRANCH_MANAGER") && state.status !== "CANCELLED";
   // Hand-priced orders and payments dated in the past: for those who answer for the branch.
   const canBackfill = viewer.role === "ADMIN" || viewer.role === "BRANCH_MANAGER";
+  // A paid order is closed for sellers; a record entered afterwards can still be corrected by those who answer for the branch.
+  const editable = payable || (state.status === "PAID" && canBackfill);
+  const dateCls = "rounded-lg border border-gray-300 bg-white px-2 py-1 text-xs";
 
   // Editing: an order with money on it keeps its price version; an unpaid one follows the branch's current prices.
   let branches = editable && sale.branch ? (await sellableBranches(viewer)).filter((b) => b.id === sale.branchId) : [];
@@ -67,6 +70,14 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
               {sale.priceList && ` · прайс от ${fmtDate(sale.priceList.createdAt)}${state.paid > 0 ? " (зафиксирован)" : ""}`}
               {sale.note && ` · ${sale.note}`}
             </p>
+            {canBackfill && state.status !== "CANCELLED" && (
+              <ActionForm action={setOrderDate} className="mt-3 flex flex-wrap items-center gap-2 text-xs text-gray-500">
+                <input type="hidden" name="saleId" value={sale.id} />
+                <span>Дата продажи</span>
+                <span className="w-44"><DateInput name="day" defaultValue={todayLocal(sale.createdAt)} required autoSubmit className={dateCls} /></span>
+                <span>если продали раньше, чем внесли в систему</span>
+              </ActionForm>
+            )}
             {state.status === "CANCELLED" && <p className="mt-2 rounded-lg bg-gray-100 px-3 py-2 text-sm text-gray-700">Отменён {fmtDateTime(sale.cancelledAt!)}: {sale.cancelReason}</p>}
             {state.status === "PREPAID" && (
               <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">
@@ -84,14 +95,22 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
                       <span className="font-medium">{p.amount < 0 ? `−${fmtMoney(-p.amount)} возврат` : fmtMoney(p.amount)}</span>
                       <span className="text-gray-500"> · {METHOD[p.method]} · {fmtDateTime(p.createdAt)} · {p.author?.name ?? "—"}{p.note && ` · ${p.note}`}</span>
                     </div>
-                    {p.cancelledAt ? <Badge>отменён</Badge> : viewer.role === "ADMIN" && state.status !== "CANCELLED" && p.amount > 0 && (
-                      <ActionForm action={undoPayment}><input type="hidden" name="id" value={p.id} /><ConfirmButton>Ошибочный</ConfirmButton></ActionForm>
+                    {p.cancelledAt ? <Badge>отменён</Badge> : state.status !== "CANCELLED" && p.amount > 0 && (
+                      <div className="flex items-center gap-2">
+                        {canBackfill && (
+                          <ActionForm action={setOrderDate} className="w-40">
+                            <input type="hidden" name="paymentId" value={p.id} />
+                            <DateInput name="day" defaultValue={todayLocal(p.createdAt)} required autoSubmit className={dateCls} title="Когда оплатили на самом деле" />
+                          </ActionForm>
+                        )}
+                        {viewer.role === "ADMIN" && <ActionForm action={undoPayment}><input type="hidden" name="id" value={p.id} /><ConfirmButton>Ошибочный</ConfirmButton></ActionForm>}
+                      </div>
                     )}
                   </li>
                 ))}
               </ul>
             )}
-            {editable && (
+            {payable && (
               <ActionForm action={addPayment} className="mt-4 flex flex-wrap items-end gap-2 border-t border-gray-100 pt-4" resetOnSuccess>
                 <input type="hidden" name="saleId" value={sale.id} />
                 <label className="flex w-36 flex-col gap-1 text-sm"><span className="font-medium text-gray-700">Сумма, ₸</span>
@@ -104,9 +123,9 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
                   <input name="payNote" className={inputCls} />
                 </label>
                 {canBackfill && (
-                  <label className="flex w-44 flex-col gap-1 text-sm"><span className="font-medium text-gray-700">Когда оплатили</span>
+                  <div className="flex w-44 flex-col gap-1 text-sm"><span className="font-medium text-gray-700">Когда оплатили</span>
                     <DateInput name="paidOn" defaultValue={todayLocal()} />
-                  </label>
+                  </div>
                 )}
                 <SubmitButton>Принять оплату</SubmitButton>
               </ActionForm>
