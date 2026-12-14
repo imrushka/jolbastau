@@ -324,6 +324,22 @@ function Info({ data, meta, patch, act, onOpenLead, onClose, onGone, error }: {
   const trial = data.trial;
   const live = trial?.state === "UPCOMING" || trial?.state === "NOW";
   const closed = stage?.kind === "WON" || stage?.kind === "LOST";
+  // A second, unrelated purchase of the same client: its own deal next to this one.
+  const addDeal = () => act(async () => {
+    const r = await api<{ id: string; created: boolean }>(`/api/crm/leads/${lead.id}/renew`, { method: "POST" });
+    onOpenLead(r.id);
+    toast(r.created ? "Создана отдельная сделка — оформите в ней продажу" : "У клиента уже есть сделка без заказа — открыл её", {
+      undo: r.created ? async () => {
+        try {
+          await api(`/api/crm/leads/${r.id}/renew`, { method: "DELETE" });
+          onOpenLead(lead.id);
+          return { text: "Сделка убрана" };
+        } catch (e) {
+          return { error: (e as Error).message };
+        }
+      } : undefined,
+    });
+  });
   const book = () => setDialog({ kind: "lead", leadId: lead.id, name: data.person.name });
   const reschedule = () => trial && setDialog({ kind: "reschedule", fromId: trial.id, name: trial.studentName ?? data.person.name, was: `${fmtDateTime(trial.startsAt)}${trial.teacherName ? ` · ${trial.teacherName}` : ""}`, branchId: trial.branchId });
 
@@ -475,6 +491,14 @@ function Info({ data, meta, patch, act, onOpenLead, onClose, onGone, error }: {
         <div className="mt-1.5 flex flex-wrap gap-1.5">
           {(!data.order || data.order.status === "CANCELLED") && (
             <a href={lms(`/dashboard/sales/new?lead=${lead.id}`)} className="rounded-lg border border-gray-300 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50">Оформить продажу</a>
+          )}
+          {data.canAddDeal && (
+            <button
+              type="button" onClick={() => void addDeal()} title="Клиент покупает что-то ещё, не связанное с этим заказом: у покупки будет своя сделка и свой заказ"
+              className="rounded-lg border border-gray-300 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
+            >
+              + Отдельная покупка
+            </button>
           )}
           {data.person.studentId && (
             <Link href={`/dashboard/students/${data.person.studentId}`} className="inline-flex items-center gap-1 rounded-lg px-1.5 py-1 text-xs font-medium text-gray-500 hover:text-gray-900">

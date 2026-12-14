@@ -40,7 +40,7 @@ export async function resolveLead(tx: Tx, o: { studentId: string; leadId?: strin
   const open = { kind: { in: ["INBOX", "OPEN"] as ("INBOX" | "OPEN")[] } };
   const free = async (leadId: string) => {
     const other = await tx.sale.findFirst({ where: { leadId, cancelledAt: null, id: o.saleId ? { not: o.saleId } : undefined }, select: { id: true } });
-    if (other) throw new UserError("По открытой сделке этого клиента уже есть заказ — откройте его и измените состав или примите оплату");
+    if (other) throw new UserError("По открытой сделке этого клиента уже есть заказ — откройте его и измените состав или примите оплату. Если это отдельная покупка, в карточке сделки нажмите «+ Отдельная покупка» и оформите продажу в новой сделке.");
     return leadId;
   };
   let contact: { id: string; name: string; studentId: string | null } | null = null;
@@ -69,8 +69,13 @@ export async function resolveLead(tx: Tx, o: { studentId: string; leadId?: strin
   }
   if (!contact.studentId) await tx.contact.update({ where: { id: contact.id }, data: { studentId: student.id } });
 
-  // The chat's own deal — not one opened for a friend.
-  const mine = await tx.lead.findFirst({ where: { contactId: contact.id, stage: open, OR: [{ studentId: null }, { studentId: student.id }] }, orderBy: { createdAt: "desc" }, select: { id: true } });
+  // The chat's own deals — not one opened for a friend. A client can have two at once (two unrelated purchases):
+  // the order goes to the deal it was started from, otherwise to the one that has no order yet.
+  const mineAll = await tx.lead.findMany({
+    where: { contactId: contact.id, stage: open, OR: [{ studentId: null }, { studentId: student.id }] }, orderBy: { createdAt: "desc" },
+    select: { id: true, sales: { where: { cancelledAt: null }, select: { id: true } } },
+  });
+  const mine = mineAll.find((l) => l.id === o.leadId) ?? mineAll.find((l) => l.sales.length === 0) ?? mineAll[0];
   if (mine) return free(mine.id);
 
   // A deal marked won before any order existed (brought over from amoCRM, where a prepayment counted as a sale):

@@ -85,20 +85,35 @@ export async function acceptOnReply(tx: Tx, contactId: string, authorId: string 
   return lead.id;
 }
 
+/** The client's own open deal that has no order yet (not a deal opened for somebody they brought). */
+export async function findFreeLead(tx: Tx, contactId: string) {
+  const contact = await tx.contact.findUnique({ where: { id: contactId }, select: { studentId: true } });
+  return tx.lead.findFirst({
+    where: {
+      contactId, stage: { kind: { in: [...OPEN_KINDS] } }, sales: { none: { cancelledAt: null } },
+      OR: [{ studentId: null }, ...(contact?.studentId ? [{ studentId: contact.studentId }] : [])],
+    },
+    orderBy: { createdAt: "desc" },
+    include: { stage: true },
+  });
+}
+
 /**
  * A new deal for a client who already has closed ones: first working stage (or `stageId`), the author is responsible.
  * If the client already has an open deal, that one is returned instead — never two open deals at once.
+ * `alongside` is the one exception: a second, unrelated purchase while the first deal still waits for the rest
+ * of its money. Then only an open deal without an order counts as "already there".
  */
-export async function startNewDeal(tx: Tx, contact: { id: string; name: string }, o: { authorId?: string | null; why: string; stageId?: string }) {
-  const open = await findOpenLead(tx, contact.id);
+export async function startNewDeal(tx: Tx, contact: { id: string; name: string }, o: { authorId?: string | null; why: string; stageId?: string; alongside?: { id: string; number: number } }) {
+  const open = o.alongside ? await findFreeLead(tx, contact.id) : await findOpenLead(tx, contact.id);
   if (open) return open;
   const wanted = o.stageId ? await tx.leadStage.findUnique({ where: { id: o.stageId } }) : null;
   const stage = wanted?.kind === "OPEN" ? wanted : await tx.leadStage.findFirst({ where: { kind: "OPEN" }, orderBy: { position: "asc" } });
   if (!stage) throw new UserError("В воронке нет рабочих этапов");
-  const previous = await tx.lead.findFirst({ where: { contactId: contact.id }, orderBy: { createdAt: "desc" }, select: { id: true, number: true } });
+  const previous = o.alongside ?? await tx.lead.findFirst({ where: { contactId: contact.id }, orderBy: { createdAt: "desc" }, select: { id: true, number: true } });
   const lead = await tx.lead.create({ data: { name: contact.name, contactId: contact.id, stageId: stage.id, responsibleId: o.authorId ?? null } });
-  await logEvent(tx, lead.id, "CREATED", previous ? `${o.why} (предыдущая сделка: #${previous.number})` : o.why, o.authorId);
-  if (previous) await logEvent(tx, previous.id, "FIELD", `Клиент вернулся: создана новая сделка #${lead.number}`, o.authorId);
+  await logEvent(tx, lead.id, "CREATED", previous ? `${o.why} (${o.alongside ? "первая сделка" : "предыдущая сделка"}: #${previous.number})` : o.why, o.authorId);
+  if (previous) await logEvent(tx, previous.id, "FIELD", o.alongside ? `Ещё одна покупка: создана отдельная сделка #${lead.number}` : `Клиент вернулся: создана новая сделка #${lead.number}`, o.authorId);
   await tx.contact.update({ where: { id: contact.id }, data: { attentionAt: null } });
   return lead;
 }

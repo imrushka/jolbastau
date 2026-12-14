@@ -81,6 +81,8 @@ export interface LeadFullDTO {
   otherLeads: { id: string; number: number; name: string; stageName: string; closed: boolean }[];
   /** This deal is closed and the client has no open one: «Новая сделка» is offered. */
   canRenew: boolean;
+  /** This open deal has an order and the client has no other deal without one: a second, unrelated purchase can get its own deal. */
+  canAddDeal: boolean;
   /** False until Wazzup is connected in the settings. */
   connected: boolean;
 }

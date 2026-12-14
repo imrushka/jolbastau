@@ -145,7 +145,7 @@ export async function getLead(id: string): Promise<LeadFullDTO | null> {
   if (!lead) return null;
   const [page, others, settings, sales, trials] = await Promise.all([
     getMessages(lead.contactId),
-    prisma.lead.findMany({ where: { contactId: lead.contactId, id: { not: id } }, orderBy: { createdAt: "desc" }, include: { stage: true } }),
+    prisma.lead.findMany({ where: { contactId: lead.contactId, id: { not: id } }, orderBy: { createdAt: "desc" }, include: { stage: true, sales: { where: { cancelledAt: null }, select: { id: true } } } }),
     getSettings(),
     prisma.sale.findMany({ where: { leadId: id }, orderBy: { createdAt: "desc" }, include: { payments: true, branch: { select: { certDays: true } } } }),
     leadTrials([id]),
@@ -175,6 +175,8 @@ export async function getLead(id: string): Promise<LeadFullDTO | null> {
     hasMoreMessages: page.hasMore,
     otherLeads: others.map((o) => ({ id: o.id, number: o.number, name: o.name, stageName: o.stage.name, closed: o.closedAt != null })),
     canRenew: lead.closedAt != null && others.every((o) => o.closedAt != null),
+    canAddDeal: lead.closedAt == null && !other && !!sale && !sale.cancelledAt
+      && others.every((o) => o.closedAt != null || o.sales.length > 0 || (!!o.studentId && o.studentId !== lead.contact.studentId)),
     connected: !!(settings.apiKey && settings.channelId),
   };
 }
