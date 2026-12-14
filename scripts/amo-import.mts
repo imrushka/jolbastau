@@ -22,7 +22,7 @@ const [HOST, TOKEN] = readFileSync(new URL("../.amo-token", import.meta.url), "u
 const STAGES: Record<number, string> = {
   88072370: "stage_inbox",
   88072374: "stage_qualify",
-  90566186: "stage_nocontact",
+  90566186: "stage_qualify", // «Контакт не установлен» was removed from the funnel on 14 Dec 2026
   88072378: "stage_trial",
   90557634: "stage_trialdone",
   88072382: "stage_deciding",

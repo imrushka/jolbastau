@@ -1,7 +1,7 @@
 "use client";
 
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { AlertCircle, CheckCheck, Plus, Search } from "lucide-react";
+import { AlertCircle, Check, CheckCheck, Plus, Search } from "lucide-react";
 import type { BoardDTO, BoardStageDTO, LeadCardDTO } from "@/lib/crm/dto";
 import { api, ding, fmtPhone, fmtShort, fmtTime, money, useLive, useNow } from "./client";
 import { LeadPanel, prefetchLead } from "./LeadPanel";
@@ -252,12 +252,19 @@ const Card = memo(function Card({ lead, selected, showTask, now, onOpen, onDrag 
           {c.unread > 0 && <span className="ml-auto shrink-0 rounded-full bg-emerald-500 px-1.5 text-[10px] font-bold leading-4 text-white">{c.unread}</span>}
         </p>
       )}
-      {lead.trial && !lead.returned && (
+      {lead.trial && !lead.returned && (lead.trial.state === "DONE" ? (
+        // The client came to the trial: said in plain words, so «Принимают решение» reads at a glance.
+        <p className="mt-1 flex flex-wrap items-center gap-1 text-[11px]">
+          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-1.5 text-[10px] font-semibold leading-4 text-emerald-800" title="Клиент был на пробном уроке">
+            <Check size={10} strokeWidth={3} /> Был на пробном · {fmtShort(lead.trial.startsAt)}
+          </span>
+        </p>
+      ) : (
         <p className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-gray-600">
           <TrialPatch small state={lead.trial.state} reschedules={lead.trial.reschedules} />
           <span>пробный {fmtShort(lead.trial.startsAt)}{lead.trial.state === "UPCOMING" ? `, ${fmtTime(lead.trial.startsAt)}` : ""}</span>
         </p>
-      )}
+      ))}
       {!lead.trial && lead.stageId === TRIAL_STAGE && !lead.returned && <p className="mt-1 text-[11px] font-medium text-amber-700">● Пробный не назначен</p>}
       <div className="mt-1.5 flex items-center justify-between gap-2 text-[11px]">
         {showTask ? (
