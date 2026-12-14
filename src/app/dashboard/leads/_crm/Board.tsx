@@ -259,10 +259,18 @@ const Card = memo(function Card({ lead, selected, showTask, now, onOpen, onDrag 
             <Check size={10} strokeWidth={3} /> Был на пробном · {fmtShort(lead.trial.startsAt)}
           </span>
         </p>
+      ) : lead.trial.state === "PENDING" ? (
+        // The time has passed and nobody has said how it ended: the card asks for the mark.
+        <p className="mt-1 flex flex-wrap items-center gap-1 text-[11px]">
+          <span className="inline-flex items-center rounded-full bg-amber-400 px-1.5 text-[10px] font-bold leading-4 text-amber-950" title="Время пробного прошло. Откройте карточку и отметьте: был или не пришёл.">
+            Отметьте: был или не пришёл
+          </span>
+          <span className="text-gray-600">пробный {fmtShort(lead.trial.startsAt)}</span>
+        </p>
       ) : (
         <p className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-gray-600">
           <TrialPatch small state={lead.trial.state} reschedules={lead.trial.reschedules} />
-          <span>пробный {fmtShort(lead.trial.startsAt)}{lead.trial.state === "UPCOMING" ? `, ${fmtTime(lead.trial.startsAt)}` : ""}</span>
+          <span>пробный {fmtShort(lead.trial.startsAt)}{lead.trial.state === "UPCOMING" ? `, ${fmtTime(lead.trial.startsAt)}` : ""}{lead.trial.state === "NO_SHOW" && lead.trial.noShowReason === "WARNED" ? " · предупреждал" : ""}</span>
         </p>
       ))}
       {!lead.trial && lead.stageId === TRIAL_STAGE && !lead.returned && <p className="mt-1 text-[11px] font-medium text-amber-700">● Пробный не назначен</p>}

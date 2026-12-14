@@ -2,24 +2,92 @@ import Link from "next/link";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { requireSection, ROLE_LABEL } from "@/lib/lms/access";
-import { fmtPct, ownShiftWindow, termsOn, type PayTerms } from "@/lib/lms/pay";
-import { loadPay } from "@/lib/lms/pay-data";
+import { fmtPct, hourRate, monthNorm, ownShiftWindow, termsOn, type PayPlan, type PayTerms } from "@/lib/lms/pay";
+import { loadPay, type PayoutRow } from "@/lib/lms/pay-data";
 import { monthRange } from "@/lib/lms/payroll";
 import { addDays, fmtHours, fmtMoney, hoursNumber, timeToMinutes, todayLocal, weekdayOf, WEEKDAY_SHORT } from "@/lib/lms/time";
-import { deletePayTerms, savePayTerms } from "../_actions/pay";
+import { addPayout, deletePayout, deletePayTerms, savePayPlan, savePayTerms } from "../_actions/pay";
 import { DateInput } from "../_ui/controls";
 import { ActionForm, ConfirmButton, SubmitButton } from "../_ui/form";
-import { fmtDay, fmtSpan, PlanBar, PlanCard } from "../_ui/pay-bits";
+import { fmtDay, fmtSpan, PlanBar, PlanCard, planReward } from "../_ui/pay-bits";
 import { Badge, Card, Field, inputCls, PageHeader, Stat, Table, Td } from "../_ui/ui";
 import { ShiftBoard, type ShiftWeek } from "./shift-board";
+
+/** [1,2,3,4,5,6] → «Пн–Сб»; [1,3,5] → «Пн, Ср, Пт». */
+function daysLine(days: number[]): string {
+  const d = [...days].sort();
+  const run = d.length > 2 && d.every((x, i) => i === 0 || x === d[i - 1] + 1);
+  return run ? `${WEEKDAY_SHORT[d[0] - 1]}–${WEEKDAY_SHORT[d[d.length - 1] - 1]}` : d.map((x) => WEEKDAY_SHORT[x - 1]).join(", ");
+}
 
 const termsLine = (t: PayTerms) =>
   [
     `${fmtPct(t.commissionBp)}% с продаж`,
-    `смена ${fmtMoney(t.shiftRate)}/ч`,
-    t.weekPlan > 0 ? `неделя: план ${fmtMoney(t.weekPlan)} → бонус ${fmtMoney(t.weekBonus)}` : "недельного плана нет",
-    t.monthPlan > 0 ? `месяц: план ${fmtMoney(t.monthPlan)} → бонус ${fmtMoney(t.monthBonus)}` : "месячного плана нет",
+    t.salary > 0 ? `оклад ${fmtMoney(t.salary)} за полный месяц смен (${hoursNumber(t.normMinutes)} ч, ${daysLine(t.normDays)})` : "оклада за смены нет",
   ].join(" · ");
+
+const smallInput = "w-32 rounded-lg border border-gray-300 bg-white px-2.5 py-1.5 text-sm outline-none focus:border-gray-900";
+
+/** What was handed over for a period, what is left, and — for the administrator — the form to record a payout. */
+function Payouts({ admin, userId, period, total, closed, rows, today }: { admin: boolean; userId: string; period: string; total: number; closed: boolean; rows: PayoutRow[]; today: string }) {
+  const paid = rows.reduce((sum, r) => sum + r.amount, 0);
+  const left = total - paid;
+  return (
+    <div className="flex min-w-44 flex-col gap-1 text-sm">
+      {rows.map((r) => (
+        <div key={r.id} className="flex items-center justify-between gap-2">
+          <span><span className="font-medium tabular-nums text-gray-900">{fmtMoney(r.amount)}</span> <span className="text-xs text-gray-500">· {fmtDay(r.paidDay)}{r.note ? ` · ${r.note}` : ""}</span></span>
+          {admin && (
+            <ActionForm action={deletePayout} className="shrink-0">
+              <input type="hidden" name="id" value={r.id} />
+              <ConfirmButton confirmLabel="Убрать?">×</ConfirmButton>
+            </ActionForm>
+          )}
+        </div>
+      ))}
+      {paid > 0 && (left === 0 ? <span><Badge tone="green">выплачено полностью</Badge></span>
+        : left > 0 ? <span className="text-xs text-amber-700">осталось {fmtMoney(left)}{closed ? "" : " на сегодня"}</span>
+        : <span className="text-xs text-gray-500">выплачено на {fmtMoney(-left)} больше</span>)}
+      {paid === 0 && !admin && <span className="text-xs text-gray-400">{closed && total > 0 ? "ещё не выплачено" : "—"}</span>}
+      {admin && (
+        <details className="text-xs">
+          <summary className="cursor-pointer font-medium text-gray-700 underline hover:text-gray-900">{paid > 0 ? "Ещё выплата" : "Отметить выплату"}</summary>
+          <ActionForm action={addPayout} resetOnSuccess className="mt-2 flex flex-col gap-2">
+            <input type="hidden" name="userId" value={userId} />
+            <input type="hidden" name="period" value={period} />
+            <input name="amount" inputMode="numeric" defaultValue={left > 0 ? left : ""} placeholder="Сумма, ₸" aria-label="Сумма выплаты" className={smallInput} />
+            <DateInput name="paidDay" defaultValue={today} max={today} aria-label="Дата выплаты" className={smallInput} />
+            <input name="note" placeholder="Заметка (необязательно)" aria-label="Заметка" className={`${smallInput} w-44`} />
+            <div><SubmitButton>Записать</SubmitButton></div>
+          </ActionForm>
+        </details>
+      )}
+    </div>
+  );
+}
+
+/** One period's plan as a row of the administrator's table: empty = no plan for that period. */
+function PlanRow({ userId, period, label, plan, month }: { userId: string; period: string; label: React.ReactNode; plan: PayPlan | undefined; month?: boolean }) {
+  return (
+    <ActionForm action={savePayPlan} className="flex flex-wrap items-end gap-2 border-b border-gray-100 py-3 last:border-0">
+      <input type="hidden" name="userId" value={userId} />
+      <input type="hidden" name="period" value={period} />
+      <div className="w-36 pb-1.5 text-sm font-medium text-gray-900">{label}</div>
+      <label className="flex flex-col gap-1 text-xs text-gray-500">План, ₸
+        <input name="target" inputMode="numeric" defaultValue={plan?.target || ""} placeholder="без плана" className={smallInput} />
+      </label>
+      {month && (
+        <label className="flex flex-col gap-1 text-xs text-gray-500">Процент при выполнении, %
+          <input name="raised" inputMode="decimal" defaultValue={plan?.raisedBp ? fmtPct(plan.raisedBp) : ""} placeholder="не меняется" className={smallInput} />
+        </label>
+      )}
+      <label className="flex flex-col gap-1 text-xs text-gray-500">Бонус деньгами, ₸
+        <input name="cashBonus" inputMode="numeric" defaultValue={plan?.cashBonus || ""} placeholder="0" className={smallInput} />
+      </label>
+      <SubmitButton variant="secondary">Сохранить</SubmitButton>
+    </ActionForm>
+  );
+}
 
 export default async function PayPage({ searchParams }: PageProps<"/dashboard/pay">) {
   const viewer = await requireSection("pay");
@@ -75,6 +143,16 @@ export default async function PayPage({ searchParams }: PageProps<"/dashboard/pa
   const latest = view.terms.at(-1) ?? null;
   const inForce = termsOn(view.terms, today);
 
+  const norm = t && t.salary > 0 ? monthNorm(t, m.key) : null;
+  const rate = Math.round(hourRate(t, m.key));
+  const baseBp = t?.commissionBp ?? 0;
+  const raise = { bp: m.raisedBp, baseBp, size: m.raiseSize };
+  const planFor = (period: string) => view.plans.find((p) => p.period === period);
+  const paidFor = (period: string) => view.payouts.filter((p) => p.period === period);
+  const paidTotal = view.payouts.reduce((sum, p) => sum + p.amount, 0);
+  const monthEndRows = paidFor(m.key);
+  const formDays = latest?.normDays ?? workDays;
+
   return (
     <>
       <PageHeader
@@ -102,7 +180,7 @@ export default async function PayPage({ searchParams }: PageProps<"/dashboard/pa
       {!t && (
         <p className="mb-6 rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 text-sm text-amber-900">
           {admin
-            ? "Условия оплаты ещё не заданы: процент, ставка за смену и планы вносятся внизу страницы. До тех пор продажи и смены считаются, а суммы к выплате равны нулю."
+            ? "Условия оплаты ещё не заданы: процент с продаж и оклад за смены вносятся внизу страницы. До тех пор продажи и смены считаются, а суммы к выплате равны нулю."
             : "Условия оплаты ещё не заданы — их вносит администратор. Смены можно отмечать уже сейчас."}
         </p>
       )}
@@ -111,25 +189,29 @@ export default async function PayPage({ searchParams }: PageProps<"/dashboard/pa
         <div className="rounded-2xl bg-gray-900 p-5 text-white">
           <p className="text-xs font-medium uppercase tracking-wide text-white/60">Итого за {monthName}</p>
           <p className="mt-2 text-3xl font-semibold">{fmtMoney(m.total)}</p>
-          <p className="mt-1 text-xs text-white/60">{m.open ? "на сегодня, месяц ещё идёт" : "месяц закрыт"}</p>
+          <p className="mt-1 text-xs text-white/60">{m.open ? "на сегодня, месяц ещё идёт" : "месяц закрыт"}{paidTotal > 0 ? ` · выплачено ${fmtMoney(paidTotal)}` : ""}</p>
         </div>
         <Stat label="Процент с продаж" value={fmtMoney(m.commission)} hint={`${t ? `${fmtPct(t.commissionBp)}% ` : ""}от ${fmtMoney(m.sales)} · платежей: ${m.payments}`} />
-        <Stat label="Смены" value={fmtMoney(m.shiftPay)} hint={`${fmtHours(m.shiftMinutes)} · смен: ${m.shiftDays}${t ? ` · ${fmtMoney(t.shiftRate)}/ч` : ""}`} />
+        <Stat
+          label="Смены"
+          value={fmtMoney(m.shiftPay)}
+          hint={`${fmtHours(m.shiftMinutes)} · смен: ${m.shiftDays}${norm ? ` из ${norm.shifts} по норме · ≈ ${fmtMoney(rate)}/ч` : ""}`}
+        />
         <Stat
           label="Бонусы за планы"
-          value={fmtMoney(m.weekBonuses + m.bonus)}
-          hint={`недельные ${fmtMoney(m.weekBonuses)} · месячный ${fmtMoney(m.bonus)}`}
+          value={fmtMoney(m.weekBonuses + m.monthEnd)}
+          hint={`недельные ${fmtMoney(m.weekBonuses)} · за месяц ${fmtMoney(m.monthEnd)}`}
         />
       </div>
 
       <div className={`mb-8 grid gap-4 ${thisWeek ? "lg:grid-cols-2" : ""}`}>
-        {thisWeek && <PlanCard title="План недели" period={fmtSpan(thisWeek.from, thisWeek.to)} s={thisWeek} />}
-        <PlanCard title="План месяца" period={monthName} s={m} />
+        {thisWeek && <PlanCard title="План недели" period={fmtSpan(thisWeek.from, thisWeek.to)} s={thisWeek} empty={admin ? "План на эту неделю не задан — его можно внести ниже, в «Планах и бонусах»" : "План на эту неделю пока не задан"} />}
+        <PlanCard title="План месяца" period={monthName} s={m} raise={raise} empty={admin ? "План на этот месяц не задан — его можно внести ниже" : "План на этот месяц пока не задан"} />
       </div>
 
       <h2 className="mb-1 text-base font-semibold text-gray-900">Выплаты по неделям</h2>
       <p className="mb-3 text-sm text-gray-500">Неделя — с понедельника по воскресенье, считается целиком и выплачивается после её окончания. В план недели идут деньги, которые пришли в эту неделю: предоплата и остаток могут попасть в разные недели.</p>
-      <Table head={["Неделя", "Пришло по продажам", "Процент", "Смены", "За смены", "Бонус недели", "К выплате"]}>
+      <Table head={["Неделя", "Пришло по продажам", "Процент", "Смены", "Бонус недели", "К выплате", "Выплачено"]}>
         {m.weeks.map((w) => (
           <tr key={w.from} className={w.current ? "bg-emerald-50/50" : ""}>
             <Td>
@@ -148,21 +230,40 @@ export default async function PayPage({ searchParams }: PageProps<"/dashboard/pa
               )}
             </Td>
             <Td className="tabular-nums">{fmtMoney(w.commission)}</Td>
-            <Td className="tabular-nums">{w.shiftMinutes > 0 ? `${hoursNumber(w.shiftMinutes)} ч` : "—"}</Td>
-            <Td className="tabular-nums">{fmtMoney(w.shiftPay)}</Td>
+            <Td className="tabular-nums">
+              {fmtMoney(w.shiftPay)}
+              {w.shiftMinutes > 0 && <span className="block text-xs text-gray-400">{hoursNumber(w.shiftMinutes)} ч · смен: {w.shiftDays}</span>}
+            </Td>
             <Td>{w.plan === 0 ? <span className="text-gray-400">—</span> : w.reached ? <span className="font-medium text-emerald-700">+{fmtMoney(w.bonus)}</span> : <span className="text-gray-400">{w.open ? "пока нет" : "нет"}</span>}</Td>
             <Td className="text-base font-semibold tabular-nums text-gray-900">{fmtMoney(w.total)}</Td>
+            <Td>{w.from <= today ? <Payouts admin={admin} userId={person.id} period={w.period} total={w.total} closed={!w.open} rows={paidFor(w.period)} today={today} /> : <span className="text-gray-400">—</span>}</Td>
           </tr>
         ))}
       </Table>
-      <p className="mb-8 mt-2 text-sm text-gray-500">
-        Бонус месяца{m.plan > 0 ? ` (${fmtMoney(m.bonusSize)} за план ${fmtMoney(m.plan)})` : ""} считается по деньгам с 1-го по последнее число и добавляется после закрытия месяца.
-        {m.weeks.some((w) => w.crossesMonth) && " Неделя на стыке месяцев выплачивается целиком; в итог месяца входят процент и смены только за его дни, а бонус такой недели — в тот месяц, где она заканчивается."}
+
+      {(m.plan > 0 || monthEndRows.length > 0) && (
+        <div className="mt-4 flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-gray-200 bg-white px-5 py-4">
+          <div className="max-w-xl">
+            <p className="text-sm font-semibold text-gray-900">За план месяца — в конце месяца</p>
+            <p className="mt-1 text-sm text-gray-600">
+              {m.plan > 0 ? <>План {fmtMoney(m.plan)}{planReward(m, raise) ? `: ${planReward(m, raise)}` : ""}. </> : null}
+              {m.reached
+                ? <>План выполнен{m.raise > 0 ? <> — недели выплачены по {fmtPct(baseBp)}%, разница до {fmtPct(m.raisedBp)}% со всех продаж месяца доплачивается отдельно</> : null}.</>
+                : m.plan > 0 ? (m.open ? "Считается по деньгам с 1-го по последнее число; пока план не выполнен, здесь ноль." : "План не выполнен.") : null}
+            </p>
+            <p className="mt-2 text-xl font-semibold tabular-nums text-gray-900">{fmtMoney(m.monthEnd)}</p>
+          </div>
+          {(m.monthEnd > 0 || monthEndRows.length > 0) && <Payouts admin={admin} userId={person.id} period={m.key} total={m.monthEnd} closed={!m.open} rows={monthEndRows} today={today} />}
+        </div>
+      )}
+      <p className="mb-8 mt-3 text-sm text-gray-500">
+        {m.weeks.some((w) => w.crossesMonth) && "Неделя на стыке месяцев выплачивается целиком; в итог месяца входят процент и смены только за его дни, а бонус такой недели — в тот месяц, где она заканчивается."}
       </p>
 
       <h2 className="mb-1 text-base font-semibold text-gray-900">Смены</h2>
       <p className="mb-3 text-sm text-gray-500">
         Включите день и потяните края полосы: с какого по какое время шла смена. Выходные филиала отмечаются так же.
+        {norm && t ? ` Оклад ${fmtMoney(t.salary)} — это ${norm.shifts} смен по ${hoursNumber(t.normMinutes)} ч в этом месяце, то есть ≈ ${fmtMoney(rate)} за час; платится за отработанные часы.` : ""}
         {!admin && ` Свои дни можно менять с ${fmtDay(own.from)} по сегодня; более ранние правит администратор.`}
       </p>
       <div className="mb-8">
@@ -185,57 +286,70 @@ export default async function PayPage({ searchParams }: PageProps<"/dashboard/pa
       </div>
 
       {admin ? (
-        <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-          <Card title={`Условия оплаты · ${name}`}>
-            <ActionForm action={savePayTerms}>
-              <input type="hidden" name="userId" value={person.id} />
-              <Field label="Действуют с" hint="с этого дня считаются процент, ставка и планы; прежние условия остаются для более ранних дней">
-                <DateInput name="fromDay" defaultValue={latest ? today : `${today.slice(0, 7)}-01`} required />
-              </Field>
-              <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="Процент с продаж, %" hint="с каждого платежа: и с предоплаты, и с остатка">
-                  <input name="commission" inputMode="decimal" defaultValue={latest ? fmtPct(latest.commissionBp) : "6"} className={inputCls} />
+        <>
+          <div className="mb-6">
+            <Card title={`Планы и бонусы · ${monthName}`}>
+              <p className="mb-1 text-sm text-gray-500">План задаётся на каждый период отдельно и сам на следующий не переносится: неделя или месяц без плана — без бонуса. За неделю бонус платится деньгами; за месяц можно поднять процент со всех продаж месяца, дать бонус деньгами или и то и другое.</p>
+              <PlanRow userId={person.id} period={m.key} month label={<span className="capitalize">{monthName}</span>} plan={planFor(m.key)} />
+              {m.weeks.map((w) => (
+                <PlanRow key={w.period} userId={person.id} period={w.period} label={<>{fmtSpan(w.from, w.to)}{w.current && <span className="block text-xs font-normal text-emerald-700">эта неделя</span>}</>} plan={planFor(w.period)} />
+              ))}
+            </Card>
+          </div>
+          <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+            <Card title={`Условия оплаты · ${name}`}>
+              <ActionForm action={savePayTerms}>
+                <input type="hidden" name="userId" value={person.id} />
+                <Field label="Действуют с" hint="с этого дня считаются процент и оклад; прежние условия остаются для более ранних дней">
+                  <DateInput name="fromDay" defaultValue={latest ? today : `${today.slice(0, 7)}-01`} required />
                 </Field>
-                <Field label="Ставка за час смены, ₸">
-                  <input name="shiftRate" inputMode="numeric" defaultValue={latest?.shiftRate ?? ""} placeholder="0" className={inputCls} />
-                </Field>
-                <Field label="План недели, ₸" hint="сколько денег должно прийти с понедельника по воскресенье">
-                  <input name="weekPlan" inputMode="numeric" defaultValue={latest?.weekPlan || ""} placeholder="без плана" className={inputCls} />
-                </Field>
-                <Field label="Бонус за неделю, ₸">
-                  <input name="weekBonus" inputMode="numeric" defaultValue={latest?.weekBonus || ""} placeholder="0" className={inputCls} />
-                </Field>
-                <Field label="План месяца, ₸" hint="с 1-го по последнее число">
-                  <input name="monthPlan" inputMode="numeric" defaultValue={latest?.monthPlan || ""} placeholder="без плана" className={inputCls} />
-                </Field>
-                <Field label="Бонус за месяц, ₸">
-                  <input name="monthBonus" inputMode="numeric" defaultValue={latest?.monthBonus || ""} placeholder="0" className={inputCls} />
-                </Field>
-              </div>
-              <div><SubmitButton>Сохранить условия</SubmitButton></div>
-            </ActionForm>
-          </Card>
-          <Card title="Как менялись условия" className="h-fit">
-            {view.terms.length === 0 ? (
-              <p className="text-sm text-gray-500">Условий ещё нет.</p>
-            ) : (
-              <ul className="flex flex-col gap-3">
-                {[...view.terms].reverse().map((row) => (
-                  <li key={row.id} className="flex items-start justify-between gap-3">
-                    <div>
-                      <p className="text-sm font-medium text-gray-900">с {fmtDay(row.fromDay)} {row.fromDay.slice(0, 4)}{row === inForce ? <span className="ml-2"><Badge tone="green">действуют</Badge></span> : row.fromDay > today ? <span className="ml-2"><Badge>впереди</Badge></span> : null}</p>
-                      <p className="text-sm text-gray-600">{termsLine(row)}</p>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="Процент с продаж, %" hint="с каждого платежа: и с предоплаты, и с остатка">
+                    <input name="commission" inputMode="decimal" defaultValue={latest ? fmtPct(latest.commissionBp) : "6"} className={inputCls} />
+                  </Field>
+                  <Field label="Оклад за полный месяц смен, ₸" hint="платится по отработанным часам: час стоит оклад ÷ часы месяца по норме">
+                    <input name="salary" inputMode="numeric" defaultValue={latest?.salary || ""} placeholder="0" className={inputCls} />
+                  </Field>
+                  <Field label="Часов в смене" hint="норма одной смены">
+                    <input name="normHours" inputMode="decimal" defaultValue={latest ? hoursNumber(latest.normMinutes) : hoursNumber(usual[1] - usual[0])} className={inputCls} />
+                  </Field>
+                  <fieldset className="flex flex-col gap-1.5">
+                    <legend className="mb-1.5 text-sm font-medium text-gray-700">Рабочие дни по норме</legend>
+                    <div className="flex flex-wrap gap-1.5">
+                      {WEEKDAY_SHORT.map((wd, i) => (
+                        <label key={wd} className="cursor-pointer">
+                          <input type="checkbox" name="normDays" value={i + 1} defaultChecked={formDays.includes(i + 1)} className="peer sr-only" />
+                          <span className="inline-flex h-9 w-10 items-center justify-center rounded-lg border border-gray-300 bg-white text-sm text-gray-600 peer-checked:border-gray-900 peer-checked:bg-gray-900 peer-checked:font-medium peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-gray-900/30">{wd}</span>
+                        </label>
+                      ))}
                     </div>
-                    <ActionForm action={deletePayTerms} className="shrink-0">
-                      <input type="hidden" name="id" value={row.id} />
-                      <ConfirmButton>Удалить</ConfirmButton>
-                    </ActionForm>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </Card>
-        </div>
+                  </fieldset>
+                </div>
+                <div><SubmitButton>Сохранить условия</SubmitButton></div>
+              </ActionForm>
+            </Card>
+            <Card title="Как менялись условия" className="h-fit">
+              {view.terms.length === 0 ? (
+                <p className="text-sm text-gray-500">Условий ещё нет.</p>
+              ) : (
+                <ul className="flex flex-col gap-3">
+                  {[...view.terms].reverse().map((row) => (
+                    <li key={row.id} className="flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-medium text-gray-900">с {fmtDay(row.fromDay)} {row.fromDay.slice(0, 4)}{row === inForce ? <span className="ml-2"><Badge tone="green">действуют</Badge></span> : row.fromDay > today ? <span className="ml-2"><Badge>впереди</Badge></span> : null}</p>
+                        <p className="text-sm text-gray-600">{termsLine(row)}</p>
+                      </div>
+                      <ActionForm action={deletePayTerms} className="shrink-0">
+                        <input type="hidden" name="id" value={row.id} />
+                        <ConfirmButton>Удалить</ConfirmButton>
+                      </ActionForm>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
+          </div>
+        </>
       ) : t ? (
         <Card title="Мои условия">
           <p className="text-sm text-gray-700">{termsLine(t)}</p>

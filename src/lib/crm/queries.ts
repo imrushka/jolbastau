@@ -37,7 +37,7 @@ export async function withTrials(cards: LeadCardDTO[]): Promise<LeadCardDTO[]> {
   const trials = await leadTrials(cards.map((c) => c.id));
   return cards.map((c) => {
     const t = trials.get(c.id);
-    return t ? { ...c, trial: { state: t.state, startsAt: t.startsAt, reschedules: t.reschedules } } : c;
+    return t ? { ...c, trial: { state: t.state, startsAt: t.startsAt, reschedules: t.reschedules, noShowReason: t.noShowReason } } : c;
   });
 }
 

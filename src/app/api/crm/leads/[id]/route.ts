@@ -6,8 +6,8 @@ import { emit } from "@/lib/crm/bus";
 import { logEvent, moveLead } from "@/lib/crm/leads";
 import { getLead } from "@/lib/crm/queries";
 import { paidOrderOf, PREPAY_STAGE } from "@/lib/lms/orders";
-import { NO_SHOW_STAGE, TRIAL_STAGE } from "@/lib/lms/trial-rules";
-import { cancelLeadTrialsTx, hasLiveTrial, markNoShowTx } from "@/lib/lms/trials";
+import { DECIDING_STAGE, NO_SHOW_STAGE, TRIAL_STAGE } from "@/lib/lms/trial-rules";
+import { assertTrialMarkedTx, cancelLeadTrialsTx, hasLiveTrial, markHeldTx, markNoShowTx } from "@/lib/lms/trials";
 
 type P = { id: string };
 
@@ -66,9 +66,14 @@ export const PATCH = route<P>(async (req, viewer, { id }) => {
         throw new UserError(`На этап «${target.name}» сделка переходит сама, когда принята оплата. Нажмите «Оформить продажу» в карточке сделки.`);
       }
       if (await paidOrderOf(tx, id)) throw new UserError("По сделке принята оплата — этап меняется сам. Чтобы закрыть сделку, отмените заказ.");
-      // The trial follows the deal: «не пришёл» marks it, a lost deal frees its slot.
+      // The trial follows the deal: moving it says how the trial ended, a lost deal frees its slot —
+      // but a deal whose trial still waits for a mark is not closed before somebody gives it.
       if (target?.id === NO_SHOW_STAGE) await markNoShowTx(tx, id, viewer.id);
-      if (target?.kind === "LOST") await cancelLeadTrialsTx(tx, id, viewer.id);
+      if (target?.id === DECIDING_STAGE) await markHeldTx(tx, id, viewer.id);
+      if (target?.kind === "LOST") {
+        await assertTrialMarkedTx(tx, id);
+        await cancelLeadTrialsTx(tx, id, viewer.id);
+      }
     }
     if (b.stageId !== undefined) await moveLead(tx, { leadId: id, stageId: b.stageId, lossReasonId: b.lossReasonId, authorId: viewer.id });
   });

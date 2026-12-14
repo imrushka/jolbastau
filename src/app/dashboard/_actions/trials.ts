@@ -9,8 +9,8 @@ import { trialHeatmap, weekDays } from "@/lib/lms/availability";
 import { trialAvailability, trialRoster } from "@/lib/lms/booking";
 import { UserError } from "@/lib/lms/errors";
 import { TRIAL_MINUTES } from "@/lib/lms/schedule";
-import { CANCEL_REASONS } from "@/lib/lms/trial-rules";
-import { bookTrialFor, cancelTrial, handOverTrials, rescheduleTrial, setTrialOutcome, setTrialTeacher, undoTrial, type TrialUndo } from "@/lib/lms/trials";
+import { CANCEL_REASONS, isNoShowReason, type NoShowReason } from "@/lib/lms/trial-rules";
+import { bookTrialFor, cancelTrial, handOverTrials, rescheduleTrial, setTrialOutcome, setTrialTeacher, undoTrial, type TrialOutcome, type TrialUndo } from "@/lib/lms/trials";
 import { addDays, localParts, minutesToTime, parseLocal, SLOT_MIN, startOfWeek, timeToMinutes, todayLocal, WEEKDAY_SHORT } from "@/lib/lms/time";
 
 export interface ActionResult {
@@ -20,6 +20,8 @@ export interface ActionResult {
   /** Present when the step can be taken back. */
   undo?: TrialUndo;
   lessonId?: string;
+  /** After a trial's mark: what it was before, to take the step back. */
+  prev?: { outcome: TrialOutcome | null; reason: NoShowReason | null };
 }
 
 async function run(fn: (viewer: Viewer) => Promise<ActionResult & { leadIds?: string[] }>): Promise<ActionResult> {
@@ -167,12 +169,16 @@ export async function cancelTrialAction(input: { lessonId: string; reason: strin
   });
 }
 
-/** «Не пришёл» / «Был»: the manager's word on a trial that has started. A trial has no attendance card. */
-export async function setTrialOutcomeAction(input: { lessonId: string; came: boolean }): Promise<ActionResult> {
+/**
+ * «Был на пробном» / «Не пришёл»: the manager's word on a trial that has started. Nothing else closes a trial.
+ * `outcome: null` takes the mark back (the undo of the toast).
+ */
+export async function setTrialOutcomeAction(input: { lessonId: string; outcome: TrialOutcome | null; reason?: NoShowReason | null }): Promise<ActionResult> {
   return run(async (viewer) => {
     await trialBranch(viewer, String(input.lessonId));
-    const { leadIds, text } = await setTrialOutcome(String(input.lessonId), input.came === true, viewer.id);
-    return { leadIds, text };
+    const outcome = input.outcome === "HELD" || input.outcome === "NO_SHOW" ? input.outcome : null;
+    const { leadIds, text, prev } = await setTrialOutcome(String(input.lessonId), outcome, isNoShowReason(input.reason) ? input.reason : null, viewer.id);
+    return { leadIds, text, prev };
   });
 }
 

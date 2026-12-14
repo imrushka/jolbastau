@@ -8,6 +8,7 @@ import { emit } from "@/lib/crm/bus";
 import { cancelOrder, cancelPayment, currentPriceList, launchCert, lockSale, receiveCert, recordPayment, resolveLead, syncLead } from "@/lib/lms/orders";
 import { MIN_PAYMENT, orderState, parsePrices, priceOrder, type OrderInput, type PriceData } from "@/lib/lms/pricing";
 import { THEORY_COURSE_MIN } from "@/lib/lms/schedule";
+import { heldByPurchaseTx } from "@/lib/lms/trials";
 import { fmtDate, fmtMoney, parseLocal, todayLocal } from "@/lib/lms/time";
 import { bool, date, formAction, int, opt, req, str, UserError } from "./util";
 
@@ -150,6 +151,8 @@ export const createOrder = formAction(async (fd) => {
       await tx.lead.update({ where: { id: leadId }, data: { budget: data.amount } });
       await tx.leadEvent.create({ data: { leadId, kind: "FIELD", authorId: viewer.id, text: `Оформлен заказ на ${fmtMoney(data.amount)}${data.packageName ? `: ${data.packageName}` : ""}${manual ? " — цена задана вручную (продажа по старым условиям)" : ""}` } });
     }
+    // Buying at the desk right after the trial is the mark itself: a started trial without one counts as held.
+    await heldByPurchaseTx(tx, { leadId, studentId }, viewer.id);
     if (pay > 0) await recordPayment(tx, { saleId: sale.id, amount: pay, method: method(fd), authorId: viewer.id, at });
     // No money yet: a deal that was marked won before the order existed goes back to «Принимают решение».
     else if (leadId) await syncLead(tx, sale.id, viewer.id);

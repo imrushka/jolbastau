@@ -11,7 +11,8 @@ export const TRIAL_STAGE = "stage_trial";
 export const NO_SHOW_STAGE = "stage_trialdone";
 export const DECIDING_STAGE = "stage_deciding";
 
-export type TrialState = "UPCOMING" | "NOW" | "DONE" | "NO_SHOW" | "CANCELLED";
+/** PENDING: the time has passed and nobody has said yet whether the client came. */
+export type TrialState = "UPCOMING" | "NOW" | "PENDING" | "DONE" | "NO_SHOW" | "CANCELLED";
 
 export interface TrialFacts {
   status: string;
@@ -24,22 +25,40 @@ export interface TrialFacts {
 }
 
 /**
- * One answer for every screen. A trial has no attendance card to wait for: once its time has
- * passed it is held, unless a manager said the client did not come. Order matters: a cancelled
- * trial is cancelled whatever else is set; then "did not come"; then the clock decides.
+ * One answer for every screen. A trial has no attendance card, and the clock does not close it
+ * either: a person says how it ended — the client came or did not. Until then a trial whose time
+ * has passed waits for that mark. Order matters: a cancelled trial is cancelled whatever else is
+ * set; then "did not come"; then "held"; only an unmarked trial is placed by the clock.
  */
 export function trialState(t: TrialFacts, now: Date): TrialState {
   if (t.status === "CANCELLED") return "CANCELLED";
   if (t.noShowAt) return "NO_SHOW";
-  if (t.cardSubmittedAt && t.attendance === "ABSENT") return "NO_SHOW";
+  if (t.cardSubmittedAt) return t.attendance === "ABSENT" ? "NO_SHOW" : "DONE";
   if (t.startsAt > now) return "UPCOMING";
   if (t.endsAt > now) return "NOW";
-  return "DONE";
+  return "PENDING";
 }
+
+/** The mark can be given once the trial has started. */
+export const canMark = (s: TrialState) => s === "NOW" || s === "PENDING" || s === "DONE" || s === "NO_SHOW";
+
+/** Why the client was not there. WARNED is a booking the manager should have cancelled in time. */
+export const NO_SHOW_REASONS = [
+  ["SILENT", "Не предупредил"],
+  ["WARNED", "Предупреждал заранее — запись не отменили"],
+] as const;
+export type NoShowReason = (typeof NO_SHOW_REASONS)[number][0];
+export const isNoShowReason = (x: unknown): x is NoShowReason => NO_SHOW_REASONS.some(([c]) => c === x);
+const NO_SHOW_SHORT: Record<NoShowReason, string> = { SILENT: "не предупредил", WARNED: "предупреждал, запись не отменили" };
+export const noShowReasonText = (r: string | null | undefined): string => (isNoShowReason(r) ? NO_SHOW_SHORT[r] : "");
+
+/** The task that asks the manager for the mark starts with this. */
+export const OUTCOME_TASK = "Отметить итог пробного";
 
 export const TRIAL_STATE_LABEL: Record<TrialState, string> = {
   UPCOMING: "Ожидается",
   NOW: "Идёт сейчас",
+  PENDING: "Ждёт отметки",
   DONE: "Проведён",
   NO_SHOW: "Не пришёл",
   CANCELLED: "Отменён",
@@ -48,6 +67,7 @@ export const TRIAL_STATE_LABEL: Record<TrialState, string> = {
 export const TRIAL_STATE_TONE: Record<TrialState, "gray" | "green" | "amber" | "red" | "blue" | "violet"> = {
   UPCOMING: "violet",
   NOW: "blue",
+  PENDING: "amber",
   DONE: "green",
   NO_SHOW: "red",
   CANCELLED: "gray",
@@ -128,4 +148,6 @@ export interface TrialInfo {
   /** How many times it was rescheduled before this entry. */
   reschedules: number;
   cancelReason: string;
+  /** For a no-show: SILENT, WARNED or null when nobody said. */
+  noShowReason: NoShowReason | null;
 }

@@ -5,7 +5,7 @@ import { refresh } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { AccessError, requireRole } from "@/lib/lms/access";
 import { UserError } from "@/lib/lms/errors";
-import { ownShiftWindow, SHIFT_MIN_LENGTH, SHIFT_STEP } from "@/lib/lms/pay";
+import { isMonthKey, isWeekKey, ownShiftWindow, SHIFT_MIN_LENGTH, SHIFT_STEP } from "@/lib/lms/pay";
 import { todayLocal } from "@/lib/lms/time";
 import { date, formAction, req, str } from "./util";
 
@@ -59,23 +59,31 @@ function money(fd: FormData, key: string, label: string): number {
   return n;
 }
 
-/** Pay terms from a day on. Saving the same day again replaces that version. */
+const user = async (fd: FormData) => {
+  const userId = req(fd, "userId", "Сотрудник");
+  if (!(await prisma.user.findFirst({ where: { id: userId, role: { in: ["BRANCH_MANAGER", "SALES"] } }, select: { id: true } }))) throw new UserError("Сотрудник не найден");
+  return userId;
+};
+
+function percent(fd: FormData, key: string, label: string): number {
+  const pct = Number(str(fd, key).replace(",", ".") || "0");
+  if (!Number.isFinite(pct) || pct < 0 || pct > 100) throw new UserError(`«${label}»: число от 0 до 100`);
+  return Math.round(pct * 100);
+}
+
+/** Pay terms from a day on: the share of sales and the salary for shifts. Saving the same day again replaces that version. */
 export const savePayTerms = formAction(async (fd) => {
   await requireRole("ADMIN");
-  const userId = req(fd, "userId", "Сотрудник");
-  const user = await prisma.user.findFirst({ where: { id: userId, role: { in: ["BRANCH_MANAGER", "SALES"] } }, select: { id: true } });
-  if (!user) throw new UserError("Сотрудник не найден");
+  const userId = await user(fd);
   const fromDay = date(fd, "fromDay", "Действуют с");
   if (fromDay < "2020-01-01") throw new UserError("«Действуют с»: неверная дата");
-  const pct = Number(str(fd, "commission").replace(",", ".") || "0");
-  if (!Number.isFinite(pct) || pct < 0 || pct > 100) throw new UserError("«Процент с продаж»: число от 0 до 100");
-  const weekPlan = money(fd, "weekPlan", "План недели");
-  const weekBonus = money(fd, "weekBonus", "Бонус за неделю");
-  const monthPlan = money(fd, "monthPlan", "План месяца");
-  const monthBonus = money(fd, "monthBonus", "Бонус за месяц");
-  if (weekBonus > 0 && weekPlan === 0) throw new UserError("Бонус за неделю задан без плана недели");
-  if (monthBonus > 0 && monthPlan === 0) throw new UserError("Бонус за месяц задан без плана месяца");
-  const data = { commissionBp: Math.round(pct * 100), shiftRate: money(fd, "shiftRate", "Ставка за час смены"), weekPlan, weekBonus, monthPlan, monthBonus };
+  const salary = money(fd, "salary", "Оклад за месяц смен");
+  const hours = Number(str(fd, "normHours").replace(",", ".") || "12");
+  const normMinutes = Math.round(hours * 60);
+  if (!Number.isFinite(hours) || normMinutes < 30 || normMinutes > 24 * 60) throw new UserError("«Часов в смене»: от получаса до 24");
+  const normDays = [...new Set(fd.getAll("normDays").map((v) => Number(v)))].filter((n) => Number.isInteger(n) && n >= 1 && n <= 7).sort();
+  if (salary > 0 && normDays.length === 0) throw new UserError("Отметьте дни недели, за которые платится оклад");
+  const data = { commissionBp: percent(fd, "commission", "Процент с продаж"), salary, normMinutes, normDays: normDays.length ? normDays : [1, 2, 3, 4, 5, 6] };
   await prisma.payTerms.upsert({ where: { userId_fromDay: { userId, fromDay } }, create: { userId, fromDay, ...data }, update: data });
   refresh();
   return { message: "Условия сохранены" };
@@ -84,6 +92,53 @@ export const savePayTerms = formAction(async (fd) => {
 export const deletePayTerms = formAction(async (fd) => {
   await requireRole("ADMIN");
   await prisma.payTerms.deleteMany({ where: { id: req(fd, "id", "id") } });
+  refresh();
+  return null;
+});
+
+/**
+ * The plan of one week or one month, set by hand for that period only. An empty plan removes it:
+ * a period without a plan has no bonus.
+ */
+export const savePayPlan = formAction(async (fd) => {
+  await requireRole("ADMIN");
+  const userId = await user(fd);
+  const period = str(fd, "period");
+  const month = isMonthKey(period);
+  if (!month && !isWeekKey(period)) throw new UserError("Неверный период плана");
+  const target = money(fd, "target", "План");
+  const cashBonus = money(fd, "cashBonus", "Бонус");
+  const raisedBp = month ? percent(fd, "raised", "Процент при выполнении плана") : 0;
+  if (target === 0) {
+    if (cashBonus > 0 || raisedBp > 0) throw new UserError("Бонус задан без плана — укажите, сколько нужно собрать");
+    await prisma.payPlan.deleteMany({ where: { userId, period } });
+    refresh();
+    return { message: "План убран" };
+  }
+  const data = { target, cashBonus, raisedBp };
+  await prisma.payPlan.upsert({ where: { userId_period: { userId, period } }, create: { userId, period, ...data }, update: data });
+  refresh();
+  return { message: "План сохранён" };
+});
+
+/** Money handed to the person for a week, or for the month's end. */
+export const addPayout = formAction(async (fd) => {
+  const viewer = await requireRole("ADMIN");
+  const userId = await user(fd);
+  const period = str(fd, "period");
+  if (!isMonthKey(period) && !isWeekKey(period)) throw new UserError("Неверный период выплаты");
+  const amount = money(fd, "amount", "Сумма");
+  if (amount === 0) throw new UserError("Введите сумму выплаты");
+  const paidDay = date(fd, "paidDay", "Дата выплаты");
+  if (paidDay > todayLocal()) throw new UserError("Дата выплаты ещё не наступила");
+  await prisma.payout.create({ data: { userId, period, amount, paidDay, note: str(fd, "note").slice(0, 200) || null, createdById: viewer.id } });
+  refresh();
+  return { message: "Выплата записана" };
+});
+
+export const deletePayout = formAction(async (fd) => {
+  await requireRole("ADMIN");
+  await prisma.payout.deleteMany({ where: { id: req(fd, "id", "id") } });
   refresh();
   return null;
 });

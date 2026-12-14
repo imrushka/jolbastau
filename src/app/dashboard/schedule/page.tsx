@@ -103,8 +103,8 @@ export default async function SchedulePage({ searchParams }: PageProps<"/dashboa
       sub: [l.teacher?.name ?? "без преподавателя", l.type === "THEORY" && `${l.attendances.length} чел.`].filter(Boolean).join(" · "),
       short: l.type === "THEORY" ? `${l.group?.name ?? "Теория"}${l.number ? ` · №${l.number}` : ""}` : who,
       noTeacher: !l.teacher,
-      // Ended lessons: ✓ card submitted, or «отметить» while the attendance card is still open.
-      card: cancelled || l.endsAt > now ? null : l.cardSubmittedAt || l.type === "TRIAL" ? "✓" : "отметить",
+      // Ended lessons: ✓ card submitted (a trial: its outcome is marked), or «отметить» while that is still to do.
+      card: cancelled || l.endsAt > now ? null : l.cardSubmittedAt || (l.type === "TRIAL" && l.noShowAt) ? "✓" : "отметить",
       dim: !!groupHighlight && l.groupId !== groupHighlight,
       movable: canMove(l),
       seen: { startsAt: l.startsAt.toISOString(), endsAt: l.endsAt.toISOString(), roomId: l.roomId },

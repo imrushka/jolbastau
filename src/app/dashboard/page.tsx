@@ -46,7 +46,7 @@ export default async function DashboardHome() {
     }),
     // Trial attendees from the last 2 weeks who haven't bought anything yet.
     prisma.lesson.findMany({
-      where: { ...scope, type: "TRIAL", status: "SCHEDULED", noShowAt: null, endsAt: { lte: now, gte: twoWeeksAgo }, attendances: { some: { status: { not: "ABSENT" }, student: { sales: { none: {} } } } } },
+      where: { ...scope, type: "TRIAL", status: "SCHEDULED", cardSubmittedAt: { not: null }, noShowAt: null, endsAt: { lte: now, gte: twoWeeksAgo }, attendances: { some: { status: { not: "ABSENT" }, student: { sales: { none: {} } } } } },
       include: { attendances: { include: { student: true } } },
       orderBy: { startsAt: "desc" },
       take: 10,
@@ -74,6 +74,11 @@ export default async function DashboardHome() {
       ])
     : [[], [], [], 0];
   const overbooked = groupsForCapacity.filter((g) => g._count.memberships > g.room.capacity);
+
+  // Trials whose time has passed and nobody has said how they ended.
+  const unmarkedTrials = viewer.role === "ADMIN" || viewer.role === "BRANCH_MANAGER" || viewer.role === "SALES"
+    ? await prisma.lesson.count({ where: { ...scope, type: "TRIAL", status: "SCHEDULED", cardSubmittedAt: null, noShowAt: null, endsAt: { lte: now } } })
+    : 0;
 
   // Staff see what they have earned: their share of sales, shifts and bonuses.
   const pay = viewer.role === "BRANCH_MANAGER" || viewer.role === "SALES" ? await loadPay(viewer.id, month.key, today) : null;
@@ -104,6 +109,13 @@ export default async function DashboardHome() {
         />
       </div>
 
+      {unmarkedTrials > 0 && (
+        <Link href="/dashboard/trials?when=attention&state=PENDING" className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-amber-50 px-5 py-3 text-sm text-amber-900 ring-1 ring-amber-300 hover:bg-amber-100">
+          <span><b>Пробные ждут отметки: {unmarkedTrials}.</b> Отметьте, был клиент или не пришёл.</span>
+          <span className="font-medium underline">Отметить</span>
+        </Link>
+      )}
+
       {pay?.current && (
         <div className="mb-6 grid gap-4 lg:grid-cols-3">
           <Link href="/dashboard/pay" className="group rounded-2xl bg-gray-900 p-5 text-white transition-shadow hover:shadow-lg">
@@ -112,13 +124,13 @@ export default async function DashboardHome() {
             <dl className="mt-3 grid grid-cols-[1fr_auto] gap-x-4 gap-y-1 text-sm text-white/80">
               <dt>Процент с продаж</dt><dd className="text-right tabular-nums">{fmtMoney(pay.month.commission)}</dd>
               <dt>Смены · {fmtHours(pay.month.shiftMinutes)}</dt><dd className="text-right tabular-nums">{fmtMoney(pay.month.shiftPay)}</dd>
-              <dt>Бонусы за планы</dt><dd className="text-right tabular-nums">{fmtMoney(pay.month.weekBonuses + pay.month.bonus)}</dd>
+              <dt>Бонусы за планы</dt><dd className="text-right tabular-nums">{fmtMoney(pay.month.weekBonuses + pay.month.monthEnd)}</dd>
               {payWeek && <><dt className="mt-2 border-t border-white/15 pt-2 font-medium text-white">К выплате за неделю</dt><dd className="mt-2 border-t border-white/15 pt-2 text-right font-semibold tabular-nums text-white">{fmtMoney(payWeek.total)}</dd></>}
             </dl>
             <p className="mt-3 text-xs text-white/60 group-hover:text-white">Смены и подробности →</p>
           </Link>
-          {payWeek && <PlanCard title="План недели" period={fmtSpan(payWeek.from, payWeek.to)} s={payWeek} />}
-          <PlanCard title="План месяца" period={monthName} s={pay.month} />
+          {payWeek && <PlanCard title="План недели" period={fmtSpan(payWeek.from, payWeek.to)} s={payWeek} empty="План на эту неделю пока не задан" />}
+          <PlanCard title="План месяца" period={monthName} s={pay.month} raise={{ bp: pay.month.raisedBp, baseBp: pay.current.commissionBp, size: pay.month.raiseSize }} empty="План на этот месяц пока не задан" />
         </div>
       )}
 

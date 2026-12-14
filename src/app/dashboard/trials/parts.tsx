@@ -6,7 +6,7 @@ import { useState } from "react";
 import { Pencil } from "lucide-react";
 import { deleteAvailability, updateAvailability } from "../_actions/roster";
 import { cancelTrialAction, handOverAction, setTrialOutcomeAction, setTrialTeacherAction, trialTeachers, undoTrialAction } from "../_actions/trials";
-import { CANCEL_REASONS, canReschedule, type TrialState } from "@/lib/lms/trial-rules";
+import { CANCEL_REASONS, canReschedule, NO_SHOW_REASONS, type NoShowReason, type TrialState } from "@/lib/lms/trial-rules";
 import { Select, TimeInput } from "../_ui/controls";
 import { Field } from "../_ui/ui";
 import { toast } from "../_ui/toast";
@@ -58,14 +58,16 @@ export function RosterHeat({ branchId, students, stamp }: { branchId: string; st
 
 const btn = "rounded-lg px-2.5 py-1 text-xs font-medium ring-1 transition-colors [@media(pointer:coarse)]:px-3 [@media(pointer:coarse)]:py-2";
 
-/** What can be done with one trial in the list: reschedule, cancel with a reason, give to another teacher. */
-export function TrialRowActions({ id, state, name, was, branchId, replaced, canEdit }: {
+/** What can be done with one trial in the list: say how it ended, reschedule, cancel with a reason, give to another teacher. */
+export function TrialRowActions({ id, state, name, was, branchId, replaced, canEdit, noReason = false }: {
   id: string; state: TrialState; name: string; was: string; branchId: string;
+  /** A no-show nobody has explained yet: the row asks whether the client had warned. */
+  noReason?: boolean;
   /** Already replaced by a later entry, or its deal is closed: nothing to do here. */
   replaced: boolean; canEdit: boolean;
 }) {
   const [dialog, setDialog] = useState(false);
-  const [menu, setMenu] = useState<"cancel" | "teacher" | null>(null);
+  const [menu, setMenu] = useState<"cancel" | "teacher" | "absent" | null>(null);
   const [note, setNote] = useState("");
   const [teachers, setTeachers] = useState<{ id: string; name: string }[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -86,13 +88,15 @@ export function TrialRowActions({ id, state, name, was, branchId, replaced, canE
     setTeachers(null);
     trialTeachers(id).then(setTeachers).catch(() => setTeachers([]));
   };
-  // A trial has no attendance card: it counts as held when its time passes, and this is how a manager says otherwise.
-  const outcome = async (came: boolean) => {
+  // A trial has no attendance card and the clock does not close it: the manager says how it ended.
+  const outcome = async (to: "HELD" | "NO_SHOW", reason: NoShowReason | null = null) => {
     setBusy(true);
-    const r = await setTrialOutcomeAction({ lessonId: id, came }).catch(() => ({ error: "Нет связи с сервером" }) as const);
+    const r = await setTrialOutcomeAction({ lessonId: id, outcome: to, reason }).catch(() => ({ error: "Нет связи с сервером" }) as const);
     setBusy(false);
     if (r.error) return toast(r.error, { tone: "error" });
-    toast(("text" in r && r.text) || "Готово", { undo: () => setTrialOutcomeAction({ lessonId: id, came: !came }) });
+    setMenu(null);
+    const prev = "prev" in r ? r.prev : undefined;
+    toast(("text" in r && r.text) || "Готово", { undo: prev ? () => setTrialOutcomeAction({ lessonId: id, outcome: prev.outcome, reason: prev.reason }) : undefined });
   };
   const giveTo = async (teacherId: string) => {
     setBusy(true);
@@ -108,11 +112,21 @@ export function TrialRowActions({ id, state, name, was, branchId, replaced, canE
         {canReschedule(state) && (
           <button type="button" onClick={() => setDialog(true)} className={`${btn} ${state === "UPCOMING" ? "bg-white text-gray-700 ring-gray-300 hover:ring-gray-900" : "bg-gray-900 text-white ring-gray-900 hover:bg-gray-800"}`}>Перенести</button>
         )}
-        {(state === "DONE" || state === "NOW") && <button type="button" disabled={busy} onClick={() => void outcome(false)} className={`${btn} bg-white text-red-700 ring-red-200 hover:ring-red-600`}>Не пришёл</button>}
-        {state === "NO_SHOW" && <button type="button" disabled={busy} onClick={() => void outcome(true)} className={`${btn} bg-white text-gray-700 ring-gray-300 hover:ring-gray-900`}>Всё-таки был</button>}
+        {(state === "PENDING" || state === "NOW") && <button type="button" disabled={busy} onClick={() => void outcome("HELD")} className={`${btn} bg-emerald-600 text-white ring-emerald-600 hover:bg-emerald-700`}>Был на пробном</button>}
+        {(state === "PENDING" || state === "NOW" || state === "DONE") && <button type="button" disabled={busy} onClick={() => setMenu(menu === "absent" ? null : "absent")} className={`${btn} bg-white text-red-700 ring-red-200 hover:ring-red-600`}>Не пришёл</button>}
+        {state === "NO_SHOW" && <button type="button" disabled={busy} onClick={() => void outcome("HELD")} className={`${btn} bg-white text-gray-700 ring-gray-300 hover:ring-gray-900`}>Всё-таки был</button>}
+        {state === "NO_SHOW" && noReason && <button type="button" disabled={busy} onClick={() => setMenu(menu === "absent" ? null : "absent")} className={`${btn} bg-white text-gray-700 ring-gray-300 hover:ring-gray-900`}>Предупреждал?</button>}
         {state === "UPCOMING" && <button type="button" onClick={() => (menu === "teacher" ? setMenu(null) : openTeachers())} className={`${btn} bg-white text-gray-700 ring-gray-300 hover:ring-gray-900`}>Преподаватель</button>}
         {state === "UPCOMING" && <button type="button" onClick={() => setMenu(menu === "cancel" ? null : "cancel")} className={`${btn} bg-white text-red-700 ring-red-200 hover:ring-red-600`}>Отменить</button>}
       </div>
+      {menu === "absent" && (
+        <div className="flex w-56 flex-col gap-1 rounded-xl bg-gray-50 p-2 text-left ring-1 ring-gray-200">
+          <p className="text-xs font-medium text-gray-700">Клиент предупреждал, что не придёт?</p>
+          {NO_SHOW_REASONS.map(([code, label]) => (
+            <button key={code} type="button" disabled={busy} onClick={() => void outcome("NO_SHOW", code)} className="rounded-lg bg-white px-2.5 py-1.5 text-left text-sm ring-1 ring-gray-200 hover:ring-gray-900">{label}</button>
+          ))}
+        </div>
+      )}
       {menu === "cancel" && (
         <div className="flex w-56 flex-col gap-1 rounded-xl bg-gray-50 p-2 text-left ring-1 ring-gray-200">
           <p className="text-xs font-medium text-gray-700">Почему отменяем?</p>

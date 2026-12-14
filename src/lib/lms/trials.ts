@@ -14,7 +14,7 @@ import { assertBookable, bookTrialTx, scheduleTx, trialAvailability, trialRoster
 import { logChange } from "./course";
 import { UserError } from "./errors";
 import type { Db } from "./queries";
-import { cancelReasonText, canReschedule, DECIDING_STAGE, NO_SHOW_STAGE, TRIAL_STAGE, trialState, uncovered, type TrialInfo, type TrialState } from "./trial-rules";
+import { cancelReasonText, canReschedule, DECIDING_STAGE, isNoShowReason, NO_SHOW_STAGE, noShowReasonText, OUTCOME_TASK, TRIAL_STAGE, trialState, uncovered, type NoShowReason, type TrialInfo, type TrialState } from "./trial-rules";
 import { orderState } from "./pricing";
 import { fmtDateTime, fmtRange } from "./time";
 
@@ -120,13 +120,16 @@ async function dealForOther(tx: Db, leadId: string, other: { name: string; phone
   return { leadId: created.id, studentId: student.id };
 }
 
-/** A person has at most one trial ahead: a second one is a reschedule, not a new booking. */
+/** A person has at most one trial ahead: a second one is a reschedule, not a new booking. And the last one must have its mark. */
 async function assertNoLiveTrial(tx: Db, studentId: string) {
-  const live = await tx.lesson.findFirst({
-    where: { type: "TRIAL", status: "SCHEDULED", endsAt: { gt: new Date() }, cardSubmittedAt: null, noShowAt: null, attendances: { some: { studentId } } },
+  const open = await tx.lesson.findFirst({
+    where: { type: "TRIAL", status: "SCHEDULED", cardSubmittedAt: null, noShowAt: null, attendances: { some: { studentId } } },
+    orderBy: { startsAt: "desc" },
     select: { startsAt: true, endsAt: true },
   });
-  if (live) throw new UserError(`У этого человека уже есть пробный: ${fmtRange(live.startsAt, live.endsAt)}. Перенесите его, а не записывайте второй.`);
+  if (!open) return;
+  if (open.endsAt > new Date()) throw new UserError(`У этого человека уже есть пробный: ${fmtRange(open.startsAt, open.endsAt)}. Перенесите его, а не записывайте второй.`);
+  throw new UserError(`У этого человека есть пробный без отметки: ${fmtRange(open.startsAt, open.endsAt)}. Сначала отметьте, был он или не пришёл.`);
 }
 
 /** After a trial is on the schedule: note it on the deal and put the deal on «Записан на пробный». */
@@ -258,7 +261,13 @@ export function rescheduleTrial(o: { fromId: string; branchId: string; startsAt:
     if (!from || from.type !== "TRIAL") throw new UserError("Пробный не найден");
     const state = stateOf(from);
     if (from.rescheduledTo) throw new UserError(`Этот пробный уже перенесён на ${fmtDateTime(from.rescheduledTo.startsAt)} — переносите последнюю запись`);
-    if (!canReschedule(state)) throw new UserError(state === "DONE" ? "Пробный прошёл. Если клиент не пришёл — сначала отметьте «Не пришёл», тогда его можно перенести" : "Пробный идёт прямо сейчас");
+    if (!canReschedule(state)) {
+      throw new UserError(
+        state === "PENDING" ? "Пробный прошёл, но итог не отмечен. Отметьте «Не пришёл» — тогда его можно перенести"
+        : state === "DONE" ? "Клиент был на этом пробном. Если это ошибка — исправьте отметку на «Не пришёл», тогда его можно перенести"
+        : "Пробный идёт прямо сейчас",
+      );
+    }
     const studentId = from.attendances[0]?.studentId;
     if (!studentId) throw new UserError("У пробного нет клиента");
     const was = { status: from.status as "SCHEDULED" | "CANCELLED", cancelReason: from.cancelReason, noShowAt: from.noShowAt?.toISOString() ?? null };
@@ -284,25 +293,103 @@ export function rescheduleTrial(o: { fromId: string; branchId: string; startsAt:
   });
 }
 
-/** The deal was dragged to «не пришёл»: the trial that ended without a mark gets the same status. */
+export type TrialOutcome = "HELD" | "NO_SHOW";
+type MarkedTrial = { id: string; branchId: string; leadId: string | null; startsAt: Date; endsAt: Date; teacherId: string | null; cardSubmittedAt: Date | null; paidMinutes: number | null; noShowReason: string | null };
+
+const outcomeOf = (state: TrialState): TrialOutcome | null => (state === "DONE" ? "HELD" : state === "NO_SHOW" ? "NO_SHOW" : null);
+
+/**
+ * Writes the mark of a trial: the client came, did not come, or — taking a mark back — nothing yet.
+ * With either mark the trial is closed: the teacher's time is recorded for pay (they were there
+ * in both cases) and the task that asked for the mark is done.
+ */
+async function writeOutcomeTx(tx: Db, l: MarkedTrial, outcome: TrialOutcome | null, reason: NoShowReason | null, authorId: string | null, summary: string): Promise<void> {
+  if (outcome === null) {
+    // Waiting again, so the manager is asked again.
+    await tx.lesson.update({ where: { id: l.id }, data: { cardSubmittedAt: null, cardSubmittedById: null, paidMinutes: null, paidRate: null, noShowAt: null, noShowReason: null, outcomeAskedAt: null } });
+    await tx.attendance.updateMany({ where: { lessonId: l.id }, data: { status: "EXPECTED" } });
+  } else {
+    const teacher = l.paidMinutes == null && l.teacherId ? await tx.teacher.findUnique({ where: { id: l.teacherId }, select: { hourlyRate: true } }) : null;
+    await tx.lesson.update({
+      where: { id: l.id },
+      data: {
+        cardSubmittedAt: l.cardSubmittedAt ?? new Date(),
+        cardSubmittedById: authorId,
+        ...(teacher ? { paidMinutes: Math.round((l.endsAt.getTime() - l.startsAt.getTime()) / 60_000), paidRate: teacher.hourlyRate } : {}),
+        noShowAt: outcome === "NO_SHOW" ? new Date() : null,
+        noShowReason: outcome === "NO_SHOW" ? reason : null,
+      },
+    });
+    await tx.attendance.updateMany({ where: { lessonId: l.id }, data: { status: outcome === "HELD" ? "PRESENT" : "ABSENT" } });
+    if (l.leadId) {
+      await tx.leadTask.updateMany({ where: { leadId: l.leadId, doneAt: null, text: { startsWith: OUTCOME_TASK } }, data: { doneAt: new Date(), result: outcome === "HELD" ? "Был на пробном" : "Не пришёл" } });
+    }
+  }
+  await logChange(tx, { branchId: l.branchId, lessonId: l.id, authorId, summary });
+}
+
+/** The trial a deal is about now: the latest entry that was not replaced by a reschedule. */
+const dealTrial = (tx: Db, leadId: string) =>
+  tx.lesson.findFirst({ where: { type: "TRIAL", leadId, status: "SCHEDULED", rescheduledTo: { is: null } }, orderBy: { startsAt: "desc" }, include: trialInclude });
+
+/** The deal was dragged to «Пробный не пройден»: its trial gets the same mark. Why the client was not there is asked on the card. */
 export async function markNoShowTx(tx: Db, leadId: string, authorId: string | null): Promise<void> {
-  const l = await tx.lesson.findFirst({ where: { type: "TRIAL", leadId, status: "SCHEDULED" }, orderBy: { startsAt: "desc" }, include: trialInclude });
+  const l = await dealTrial(tx, leadId);
   if (!l) return;
   const state = stateOf(l);
   if (state === "UPCOMING" || state === "NOW") {
     throw new UserError(`Пробный ещё впереди (${fmtRange(l.startsAt, l.endsAt)}). Если клиент не придёт — отмените или перенесите пробный в карточке сделки.`);
   }
-  if (state !== "DONE") return;
-  await tx.lesson.update({ where: { id: l.id }, data: { noShowAt: new Date() } });
-  await tx.attendance.updateMany({ where: { lessonId: l.id }, data: { status: "ABSENT" } });
-  await logChange(tx, { branchId: l.branchId, lessonId: l.id, authorId, summary: "Отмечено менеджером: клиент не пришёл" });
+  if (state !== "PENDING" && state !== "DONE") return;
+  await writeOutcomeTx(tx, l, "NO_SHOW", null, authorId, "Отмечено менеджером: клиент не пришёл");
+  await logEvent(asTx(tx), leadId, "FIELD", `Не пришёл на пробный урок ${fmtRange(l.startsAt, l.endsAt)}`, authorId);
+}
+
+/** The deal was dragged to «Принимают решение» while its trial waited for a mark: the client was there. */
+export async function markHeldTx(tx: Db, leadId: string, authorId: string | null): Promise<void> {
+  const l = await dealTrial(tx, leadId);
+  if (!l || stateOf(l) !== "PENDING") return;
+  await writeOutcomeTx(tx, l, "HELD", null, authorId, "Отмечено менеджером: клиент был на пробном");
+  await logEvent(asTx(tx), leadId, "FIELD", `Был на пробном уроке ${fmtRange(l.startsAt, l.endsAt)}`, authorId);
+}
+
+/** A deal is not closed as lost while its trial has no mark: the answer decides the statistics and the teacher's pay. */
+export async function assertTrialMarkedTx(tx: Db, leadId: string): Promise<void> {
+  const l = await dealTrial(tx, leadId);
+  if (!l) return;
+  const state = stateOf(l);
+  if (state === "NOW") throw new UserError(`Пробный идёт прямо сейчас (${fmtRange(l.startsAt, l.endsAt)}). Закройте сделку после него.`);
+  if (state === "PENDING") throw new UserError(`Сначала отметьте в карточке сделки, был ли клиент на пробном ${fmtRange(l.startsAt, l.endsAt)}, — потом закрывайте сделку.`);
+}
+
+/** Buying is the strongest mark: a trial that has started and has no mark yet counts as held. */
+export async function heldByPurchaseTx(tx: Db, o: { leadId: string | null; studentId: string }, authorId: string | null): Promise<void> {
+  const trials = await tx.lesson.findMany({
+    where: {
+      type: "TRIAL", status: "SCHEDULED", cardSubmittedAt: null, noShowAt: null, startsAt: { lte: new Date() }, rescheduledTo: { is: null },
+      OR: [...(o.leadId ? [{ leadId: o.leadId }] : []), { attendances: { some: { studentId: o.studentId } } }],
+    },
+  });
+  for (const l of trials) {
+    await writeOutcomeTx(tx, l, "HELD", null, authorId, "Клиент оформил покупку — пробный отмечен как проведённый");
+    if (l.leadId) await logEvent(asTx(tx), l.leadId, "FIELD", `Был на пробном уроке ${fmtRange(l.startsAt, l.endsAt)} (отмечено при оформлении покупки)`, authorId);
+  }
+}
+
+export interface OutcomeResult {
+  leadIds: string[];
+  text: string;
+  changed: boolean;
+  /** What the mark was before — for «Отменить». */
+  prev: { outcome: TrialOutcome | null; reason: NoShowReason | null };
 }
 
 /**
- * The manager's word on a trial that has started: the client came, or did not. This is the only
- * mark a trial gets — there is no attendance card. The deal follows unless money is already on it.
+ * The manager's word on a trial that has started: the client came, or did not — and if not, whether
+ * they had warned. This is the only mark a trial gets; nothing closes it by itself. `null` takes the
+ * mark back. The deal follows unless money is already on it.
  */
-export function setTrialOutcome(lessonId: string, came: boolean, authorId: string): Promise<{ leadIds: string[]; text: string; changed: boolean }> {
+export function setTrialOutcome(lessonId: string, outcome: TrialOutcome | null, reason: NoShowReason | null, authorId: string): Promise<OutcomeResult> {
   return prisma.$transaction(async (tx) => {
     const l = await tx.lesson.findUnique({ where: { id: lessonId }, include: trialInclude });
     if (!l || l.type !== "TRIAL") throw new UserError("Пробный не найден");
@@ -312,25 +399,47 @@ export function setTrialOutcome(lessonId: string, came: boolean, authorId: strin
     if (state === "UPCOMING") throw new UserError("Пробный ещё не начался. Если клиент не придёт — отмените или перенесите его");
     if (l.rescheduledTo) throw new UserError(`Этот пробный уже перенесён на ${fmtDateTime(l.rescheduledTo.startsAt)} — отметка относится к новой записи`);
     const leadIds = l.leadId ? [l.leadId] : [];
-    if (came === (state !== "NO_SHOW")) return { leadIds, text: came ? `${name}: пробный прошёл` : `${name}: не пришёл`, changed: false };
+    const was = outcomeOf(state);
+    const wasReason = isNoShowReason(l.noShowReason) ? l.noShowReason : null;
+    const prev = { outcome: was, reason: wasReason };
+    const why = outcome === "NO_SHOW" ? (reason ?? wasReason) : null;
+    const said = outcome === "HELD" ? `${name}: был на пробном` : outcome === "NO_SHOW" ? `${name}: не пришёл на пробный` : `${name}: отметка снята`;
+    if (outcome === was && why === wasReason) return { leadIds, text: said, changed: false, prev };
 
-    await tx.lesson.update({ where: { id: l.id }, data: { noShowAt: came ? null : new Date() } });
-    await tx.attendance.updateMany({ where: { lessonId: l.id }, data: { status: came ? "PRESENT" : "ABSENT" } });
-    await logChange(tx, { branchId: l.branchId, lessonId: l.id, authorId, summary: came ? "Отметка исправлена: клиент был на пробном" : "Отмечено менеджером: клиент не пришёл" });
+    const range = fmtRange(l.startsAt, l.endsAt);
+    const fixing = was !== null && outcome !== null && was !== outcome;
+    await writeOutcomeTx(
+      tx, l, outcome, why, authorId,
+      outcome === "HELD" ? (fixing ? "Отметка исправлена: клиент был на пробном" : "Отмечено менеджером: клиент был на пробном")
+        : outcome === "NO_SHOW" ? `Отмечено менеджером: клиент не пришёл${why ? ` (${noShowReasonText(why)})` : ""}`
+        : "Отметка снята — пробный снова ждёт отметки",
+    );
 
     if (l.leadId) {
-      const lead = await tx.lead.findUnique({ where: { id: l.leadId }, select: { stageId: true, stage: { select: { kind: true } } } });
-      const sales = await tx.sale.findMany({ where: { leadId: l.leadId, cancelledAt: null }, include: { payments: true } });
-      const paid = sales.some((s) => orderState(s).paid > 0);
-      const target = came ? DECIDING_STAGE : NO_SHOW_STAGE;
-      const movable = came ? lead?.stageId === NO_SHOW_STAGE : lead?.stageId === TRIAL_STAGE || lead?.stageId === DECIDING_STAGE;
-      await logEvent(asTx(tx), l.leadId, "FIELD", came ? `Был на пробном уроке ${fmtRange(l.startsAt, l.endsAt)} (отметка исправлена)` : `Не пришёл на пробный урок ${fmtRange(l.startsAt, l.endsAt)}`, authorId);
-      // A deal with money on it follows the money; a closed one stays closed.
-      if (lead && lead.stage.kind === "OPEN" && movable && !paid && (await tx.leadStage.findUnique({ where: { id: target } }))) {
-        await moveLead(asTx(tx), { leadId: l.leadId, stageId: target, authorId });
+      await logEvent(
+        asTx(tx), l.leadId, "FIELD",
+        outcome === "HELD" ? `Был на пробном уроке ${range}${fixing ? " (отметка исправлена)" : ""}`
+          : outcome === "NO_SHOW" ? `Не пришёл на пробный урок ${range}${why ? `: ${noShowReasonText(why)}` : ""}`
+          : `Отметка о пробном уроке ${range} снята`,
+        authorId,
+      );
+      if (outcome !== was) {
+        const lead = await tx.lead.findUnique({ where: { id: l.leadId }, select: { stageId: true, stage: { select: { kind: true, position: true } } } });
+        const sales = await tx.sale.findMany({ where: { leadId: l.leadId, cancelledAt: null }, include: { payments: true } });
+        const paid = sales.some((s) => orderState(s).paid > 0);
+        const deciding = await tx.leadStage.findUnique({ where: { id: DECIDING_STAGE } });
+        const target = await tx.leadStage.findUnique({ where: { id: outcome === "HELD" ? DECIDING_STAGE : outcome === "NO_SHOW" ? NO_SHOW_STAGE : TRIAL_STAGE } });
+        // Up to «Принимают решение» the deal follows the trial; taking a mark back only undoes the move it made.
+        const movable = !!lead && (outcome === null
+          ? lead.stageId === DECIDING_STAGE || lead.stageId === NO_SHOW_STAGE
+          : lead.stage.kind === "INBOX" || (lead.stage.kind === "OPEN" && (!deciding || lead.stage.position <= deciding.position)));
+        // A deal with money on it follows the money; a closed one stays closed.
+        if (lead && target && target.kind === "OPEN" && movable && !paid && lead.stageId !== target.id) {
+          await moveLead(asTx(tx), { leadId: l.leadId, stageId: target.id, authorId });
+        }
       }
     }
-    return { leadIds, text: came ? `${name}: был на пробном` : `${name}: не пришёл на пробный`, changed: true };
+    return { leadIds, text: said, changed: true, prev };
   });
 }
 
@@ -500,6 +609,7 @@ export async function leadTrials(leadIds: string[], db: Db = prisma): Promise<Ma
       branchId: r.branchId, branchName: r.branch.name, teacherName: r.teacher?.name ?? null, roomName: r.room?.name ?? null,
       studentId: r.attendances[0]?.studentId ?? null, studentName: r.attendances[0]?.student.name ?? null,
       reschedules: counts.get(r.id) ?? 0, cancelReason: cancelReasonText(r.cancelReason),
+      noShowReason: isNoShowReason(r.noShowReason) ? r.noShowReason : null,
     });
   }
   return out;

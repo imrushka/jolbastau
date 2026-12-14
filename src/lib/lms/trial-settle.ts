@@ -1,42 +1,44 @@
-// Trials have no attendance card. When a trial's time has passed it is closed by the clock:
-// the client is taken as present unless a manager said otherwise, the teacher's time is
-// recorded for pay, and the deal moves on to «Принимают решение».
+// A trial is not closed by the clock. When its time has passed without a mark, the manager is
+// asked once — a task on the deal — whether the client came. Until somebody answers, the trial
+// waits («Ждёт отметки»): the deal stays on «Записан на пробный» and the teacher's time is not
+// yet counted for pay.
 import { prisma } from "@/lib/prisma";
-import { leadProgress } from "@/lib/crm/automation";
-import { logChange } from "./course";
+import { emit } from "@/lib/crm/bus";
+import { OUTCOME_TASK } from "./trial-rules";
+import { fmtRange } from "./time";
 
-async function settleOne(id: string): Promise<void> {
-  const done = await prisma.$transaction(async (tx) => {
-    const l = await tx.lesson.findUnique({ where: { id }, include: { teacher: { select: { hourlyRate: true } }, attendances: { select: { studentId: true } } } });
-    if (!l || l.type !== "TRIAL" || l.status !== "SCHEDULED" || l.cardSubmittedAt || l.endsAt > new Date()) return null;
-    const minutes = Math.round((l.endsAt.getTime() - l.startsAt.getTime()) / 60_000);
-    // Only one caller closes it, however many ticks overlap.
+async function askOne(id: string): Promise<void> {
+  const leadId = await prisma.$transaction(async (tx) => {
+    // Only one caller asks, however many ticks overlap.
     const claim = await tx.lesson.updateMany({
-      where: { id, cardSubmittedAt: null, status: "SCHEDULED" },
-      data: { cardSubmittedAt: new Date(), ...(l.teacher ? { paidMinutes: minutes, paidRate: l.teacher.hourlyRate } : {}) },
+      where: { id, type: "TRIAL", status: "SCHEDULED", cardSubmittedAt: null, noShowAt: null, outcomeAskedAt: null, endsAt: { lte: new Date() } },
+      data: { outcomeAskedAt: new Date() },
     });
     if (!claim.count) return null;
-    const came = !l.noShowAt;
-    await tx.attendance.updateMany({ where: { lessonId: id, status: "EXPECTED" }, data: { status: came ? "PRESENT" : "ABSENT" } });
-    if (came) await logChange(tx, { branchId: l.branchId, lessonId: id, authorId: null, summary: "Пробный прошёл — закрыт по времени, без карточки посещаемости" });
-    return { came, leadId: l.leadId, studentIds: l.attendances.map((a) => a.studentId) };
+    const l = await tx.lesson.findUniqueOrThrow({ where: { id }, select: { leadId: true, startsAt: true, endsAt: true, lead: { select: { responsibleId: true, closedAt: true } } } });
+    if (!l.leadId || !l.lead || l.lead.closedAt) return l.leadId;
+    await tx.leadTask.create({
+      data: { leadId: l.leadId, text: `${OUTCOME_TASK} ${fmtRange(l.startsAt, l.endsAt)}: был или не пришёл`, dueAt: new Date(), assigneeId: l.lead.responsibleId },
+    });
+    return l.leadId;
   });
-  if (done?.came) for (const studentId of done.studentIds) await leadProgress(studentId, { kind: "trialDone" }, null, done.leadId);
+  // The card changes from «Идёт сейчас» to «Ждёт отметки» on every open board.
+  if (leadId) emit({ kind: "lead", leadId });
 }
 
-/** Closes every trial whose time has passed. Safe to call as often as you like. */
-export async function settleTrials(): Promise<void> {
+/** Asks for the mark of every trial whose time has passed. Safe to call as often as you like. */
+export async function askTrialOutcomes(): Promise<void> {
   const due = await prisma.lesson.findMany({
-    where: { type: "TRIAL", status: "SCHEDULED", cardSubmittedAt: null, endsAt: { lte: new Date() } },
+    where: { type: "TRIAL", status: "SCHEDULED", cardSubmittedAt: null, noShowAt: null, outcomeAskedAt: null, endsAt: { lte: new Date() } },
     orderBy: { endsAt: "asc" },
     take: 50,
     select: { id: true },
   });
   for (const { id } of due) {
     try {
-      await settleOne(id);
+      await askOne(id);
     } catch (e) {
-      console.error("[lms] closing a trial failed", id, e);
+      console.error("[lms] asking for a trial's outcome failed", id, e);
     }
   }
 }

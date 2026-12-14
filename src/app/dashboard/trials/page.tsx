@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { branchFilter, canSee, requireSection } from "@/lib/lms/access";
-import { cancelReasonText, TRIAL_STATE_LABEL, trialState, type TrialState } from "@/lib/lms/trial-rules";
+import { cancelReasonText, noShowReasonText, TRIAL_STATE_LABEL, trialState, type TrialState } from "@/lib/lms/trial-rules";
 import { rescheduleCounts } from "@/lib/lms/trials";
 import { addDays, fmtDateTime, fmtRange, localParts, parseLocal, todayLocal, WEEKDAY_SHORT } from "@/lib/lms/time";
 import { DateInput, Select } from "../_ui/controls";
@@ -22,7 +22,7 @@ const WHEN = [
   ["all", "Все"],
 ] as const;
 type When = (typeof WHEN)[number][0];
-const STATES: TrialState[] = ["UPCOMING", "NOW", "DONE", "NO_SHOW", "CANCELLED"];
+const STATES: TrialState[] = ["UPCOMING", "NOW", "PENDING", "DONE", "NO_SHOW", "CANCELLED"];
 const LIMIT = 300;
 const selectCls = "w-44 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-gray-900";
 
@@ -69,7 +69,7 @@ export default async function TrialsPage({ searchParams }: PageProps<"/dashboard
     : when === "past" ? { startsAt: { lt: dayStart } }
     : {};
 
-  const [found, todayRows, aheadCount, recent] = await Promise.all([
+  const [found, todayRows, aheadCount, recent, unmarked] = await Promise.all([
     prisma.lesson.findMany({
       where: { ...base, ...range },
       orderBy: { startsAt: when === "past" || when === "all" || when === "attention" ? "desc" : "asc" },
@@ -91,21 +91,25 @@ export default async function TrialsPage({ searchParams }: PageProps<"/dashboard
     // Held in the last 30 days: who came, and who of them bought.
     prisma.lesson.findMany({
       where: { type: "TRIAL", status: "SCHEDULED", ...(scope.branchId ? { branchId: scope.branchId } : {}), endsAt: { lt: now, gte: new Date(now.getTime() - 30 * 86_400_000) } },
-      select: { status: true, startsAt: true, endsAt: true, cardSubmittedAt: true, noShowAt: true, attendances: { select: { status: true, student: { select: { sales: { where: { cancelledAt: null }, select: { id: true }, take: 1 } } } } } },
+      select: { status: true, startsAt: true, endsAt: true, cardSubmittedAt: true, noShowAt: true, noShowReason: true, attendances: { select: { status: true, student: { select: { sales: { where: { cancelledAt: null }, select: { id: true }, take: 1 } } } } } },
     }),
+    // Time passed, nobody has said how it ended.
+    prisma.lesson.count({ where: { type: "TRIAL", status: "SCHEDULED", ...(scope.branchId ? { branchId: scope.branchId } : {}), endsAt: { lte: now }, cardSubmittedAt: null, noShowAt: null } }),
   ]);
 
   const counts = await rescheduleCounts(prisma, found);
   const st = (l: { status: string; startsAt: Date; endsAt: Date; cardSubmittedAt: Date | null; noShowAt: Date | null; attendances: { status: string }[] }) => trialState({ ...l, attendance: l.attendances[0]?.status ?? null }, now);
   let rows = found.slice(0, LIMIT).map((l) => ({ l, state: st(l) }));
-  // «Требуют действия»: missed or cancelled and not rescheduled yet.
-  if (when === "attention" && !day) rows = rows.filter((r) => !r.l.rescheduledTo && (r.state === "NO_SHOW" || (r.state === "CANCELLED" && !r.l.cancelReason?.startsWith("DEAL_CLOSED"))));
+  // «Требуют действия»: waiting for a mark, or missed or cancelled and not rescheduled yet.
+  if (when === "attention" && !day) rows = rows.filter((r) => !r.l.rescheduledTo && (r.state === "PENDING" || r.state === "NO_SHOW" || (r.state === "CANCELLED" && !r.l.cancelReason?.startsWith("DEAL_CLOSED"))));
   if (stateFilter) rows = rows.filter((r) => r.state === stateFilter);
 
   const todayStates = todayRows.map(st);
   const todayLeft = todayStates.filter((s) => s === "UPCOMING" || s === "NOW").length;
   const came = recent.filter((l) => st(l) === "DONE");
-  const missed = recent.filter((l) => st(l) === "NO_SHOW").length;
+  const noShows = recent.filter((l) => st(l) === "NO_SHOW");
+  const missed = noShows.length;
+  const warned = noShows.filter((l) => l.noShowReason === "WARNED").length;
   const bought = came.filter((l) => (l.attendances[0]?.student.sales.length ?? 0) > 0).length;
 
   const canEdit = true;
@@ -124,9 +128,16 @@ export default async function TrialsPage({ searchParams }: PageProps<"/dashboard
       <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Сегодня" value={todayRows.filter((t) => t.status !== "CANCELLED").length} hint={todayLeft ? `ещё впереди: ${todayLeft}` : "на сегодня всё"} />
         <Stat label="Впереди" value={aheadCount} hint="записано и не отменено" />
-        <Stat label="Пришли на пробный · 30 дн." value={came.length + missed ? `${Math.round((came.length / (came.length + missed)) * 100)}%` : "—"} hint={`пришли ${came.length}, не пришли ${missed}`} />
+        <Stat label="Пришли на пробный · 30 дн." value={came.length + missed ? `${Math.round((came.length / (came.length + missed)) * 100)}%` : "—"} hint={`пришли ${came.length}, не пришли ${missed}${warned ? ` (предупреждали заранее: ${warned})` : ""}`} />
         <Stat label="Купили после пробного · 30 дн." value={came.length ? `${Math.round((bought / came.length) * 100)}%` : "—"} hint={`${bought} из ${came.length} пришедших`} />
       </div>
+
+      {unmarked > 0 && (
+        <Link href="/dashboard/trials?when=attention&state=PENDING" className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-50 px-4 py-2.5 text-sm text-amber-900 ring-1 ring-amber-300 hover:bg-amber-100">
+          <span><b>Ждут отметки: {unmarked}.</b> Время пробного прошло — отметьте, был клиент или не пришёл. Без отметки сделка стоит на месте, а преподавателю урок не засчитан.</span>
+          <span className="font-medium underline">Показать</span>
+        </Link>
+      )}
 
       <div className="mb-3 flex flex-wrap items-center gap-2">
         <div className="inline-flex flex-wrap rounded-xl bg-gray-100 p-1">
@@ -185,6 +196,7 @@ export default async function TrialsPage({ searchParams }: PageProps<"/dashboard
                   <td className="px-4 py-3 max-xl:col-start-2 max-xl:row-span-3 max-xl:row-start-1 max-xl:max-w-60 max-xl:py-1">
                     <TrialPatch state={state} reschedules={n} />
                     {state === "CANCELLED" && l.cancelReason && <p className="mt-0.5 text-xs">{cancelReasonText(l.cancelReason)}</p>}
+                    {state === "NO_SHOW" && l.noShowReason && <p className={`mt-0.5 text-xs ${l.noShowReason === "WARNED" ? "font-medium text-amber-800" : ""}`}>{noShowReasonText(l.noShowReason)}</p>}
                     {l.rescheduledTo && <p className="mt-0.5 text-xs">перенесён на {fmtDateTime(l.rescheduledTo.startsAt)}</p>}
                     {l.rescheduledFrom && <p className="mt-0.5 text-xs">вместо {fmtDateTime(l.rescheduledFrom.startsAt)}</p>}
                     <details className="mt-1 text-xs">
@@ -199,11 +211,11 @@ export default async function TrialsPage({ searchParams }: PageProps<"/dashboard
                   </td>
                   <td className="px-4 py-3 max-xl:col-start-2 max-xl:row-start-4 max-xl:py-0.5">
                     {boughtIt ? <span className="inline-flex rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">купил</span>
-                      : state === "DONE" && a ? <Link href={`/dashboard/sales/new?student=${a.studentId}${l.lead ? `&lead=${l.lead.id}` : ""}`} className="text-xs font-medium text-gray-900 underline">Оформить продажу</Link>
+                      : (state === "DONE" || state === "PENDING" || state === "NOW") && a ? <Link href={`/dashboard/sales/new?student=${a.studentId}${l.lead ? `&lead=${l.lead.id}` : ""}`} className="text-xs font-medium text-gray-900 underline">Оформить продажу</Link>
                       : <span className="text-xs text-gray-300 max-xl:hidden">—</span>}
                   </td>
                   <td className="px-4 py-3 max-xl:col-span-2 max-xl:row-start-5 max-xl:py-1.5">
-                    <TrialRowActions id={l.id} state={state} name={a?.student.name ?? "клиент"} was={`${fmtRange(l.startsAt, l.endsAt)}${l.teacher ? ` · ${l.teacher.name}` : ""}`} branchId={l.branchId} replaced={!!l.rescheduledTo || !!l.cancelReason?.startsWith("DEAL_CLOSED")} canEdit={canEdit} />
+                    <TrialRowActions id={l.id} state={state} name={a?.student.name ?? "клиент"} was={`${fmtRange(l.startsAt, l.endsAt)}${l.teacher ? ` · ${l.teacher.name}` : ""}`} branchId={l.branchId} replaced={!!l.rescheduledTo || !!l.cancelReason?.startsWith("DEAL_CLOSED")} canEdit={canEdit} noReason={state === "NO_SHOW" && !l.noShowReason} />
                   </td>
                 </tr>
               );

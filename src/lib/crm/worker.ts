@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { processPayload, type WzPayload } from "./inbound";
 import { flushOutbox } from "./outbound";
 import { getSettings } from "./settings";
-import { settleTrials } from "@/lib/lms/trial-settle";
+import { askTrialOutcomes } from "@/lib/lms/trial-settle";
 
 interface WorkerState { timer?: NodeJS.Timeout; busy: boolean; lastPrune: number; lastTrials?: number }
 const g = globalThis as unknown as { crmWorker?: WorkerState };
@@ -35,10 +35,10 @@ async function tick(state: WorkerState) {
     });
     for (const e of stuck) await processEvent(e.id);
 
-    // Trials that have just ended are closed without waiting for anyone's mark.
+    // A trial that has just ended waits for a person's mark: the manager gets a task asking for it.
     if (Date.now() - (state.lastTrials ?? 0) > 20_000) {
       state.lastTrials = Date.now();
-      await settleTrials();
+      await askTrialOutcomes();
     }
 
     if (Date.now() - state.lastPrune > 3600_000) {

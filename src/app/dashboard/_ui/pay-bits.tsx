@@ -1,5 +1,5 @@
 import { fmtMoney } from "@/lib/lms/time";
-import type { PaySlice } from "@/lib/lms/pay";
+import { fmtPct, type PaySlice } from "@/lib/lms/pay";
 
 const dayFmt = new Intl.DateTimeFormat("ru-RU", { day: "numeric", month: "short", timeZone: "UTC" });
 /** "2026-12-14" → "14 дек" */
@@ -16,9 +16,26 @@ export function PlanBar({ value, plan, small = false }: { value: number; plan: n
   );
 }
 
-/** A plan of a week or a month: how much is collected, how far the bonus is. */
-export function PlanCard({ title, period, s }: { title: string; period: string; s: PaySlice }) {
+/** What reaching a plan gives, in words: «бонус 20 000 ₸», «8% вместо 6% со всех продаж месяца». */
+export function planReward(s: PaySlice, raise?: { bp: number; baseBp: number }): string {
+  return [
+    raise && raise.bp > 0 ? `${fmtPct(raise.bp)}% вместо ${fmtPct(raise.baseBp)}% со всех продаж месяца` : "",
+    s.bonusSize > 0 ? `бонус ${fmtMoney(s.bonusSize)}` : "",
+  ].filter(Boolean).join(" и ");
+}
+
+/**
+ * A plan of a week or a month: how much is collected and what reaching it gives.
+ * A month's plan can raise the share of sales; `raise.size` is what that adds on the money already in.
+ */
+export function PlanCard({ title, period, s, raise, empty = "План не задан" }: {
+  title: string; period: string; s: PaySlice;
+  raise?: { bp: number; baseBp: number; size: number };
+  empty?: string;
+}) {
   const left = s.plan - s.sales;
+  const reward = planReward(s, raise);
+  const extra = raise && raise.bp > 0 && raise.size > 0 ? raise.size : 0;
   return (
     <div className="rounded-2xl border border-gray-200 bg-white p-5">
       <div className="flex items-baseline justify-between gap-3">
@@ -34,14 +51,19 @@ export function PlanCard({ title, period, s }: { title: string; period: string; 
           <div className="mt-3"><PlanBar value={s.sales} plan={s.plan} /></div>
           <p className={`mt-2 text-sm ${s.reached ? "font-medium text-emerald-700" : "text-gray-600"}`}>
             {s.reached
-              ? `План выполнен${s.bonusSize > 0 ? ` — бонус ${fmtMoney(s.bonusSize)}` : ""}`
+              ? `План выполнен${reward ? ` — ${reward}` : ""}`
               : s.open
-                ? `До плана ${fmtMoney(left)}${s.bonusSize > 0 ? ` · бонус ${fmtMoney(s.bonusSize)}` : ""}`
+                ? `До плана ${fmtMoney(left)}${reward ? ` · за план: ${reward}` : ""}`
                 : `План не выполнен: не хватило ${fmtMoney(left)}`}
           </p>
+          {extra > 0 && (s.reached || s.open) && (
+            <p className="mt-1 text-sm text-gray-500">
+              {s.reached ? `Доплата за план: +${fmtMoney(extra)}` : `На сегодня это было бы +${fmtMoney(extra)} к уже сделанным продажам`}
+            </p>
+          )}
         </>
       ) : (
-        <p className="mt-2 text-sm text-gray-400">План не задан</p>
+        <p className="mt-2 text-sm text-gray-400">{empty}</p>
       )}
     </div>
   );

@@ -41,7 +41,7 @@ export interface LeadCardDTO {
   /** Set on a card shown in «Неразобранное» for a closed deal whose client has written again. */
   returned?: { kind: "WON" | "LOST"; stageName: string } | null;
   /** The deal's current trial, for the patch on the card. */
-  trial?: { state: TrialState; startsAt: string; reschedules: number } | null;
+  trial?: { state: TrialState; startsAt: string; reschedules: number; noShowReason?: string | null } | null;
   contact: { id: string; name: string; phone: string | null } & ChatSummary;
 }
 

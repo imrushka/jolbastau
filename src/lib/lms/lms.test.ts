@@ -177,32 +177,44 @@ test("teacher warning: 7 days before start, danger once started, none when assig
 
 // ---------------------------------------------------------------- trials
 
-import { byPriority, canReschedule, cancelReasonText, trialState, uncovered } from "./trial-rules";
+import { byPriority, canMark, canReschedule, cancelReasonText, isNoShowReason, noShowReasonText, trialState, uncovered } from "./trial-rules";
 
 const trialAt = (date: string, time: string) => ({ status: "SCHEDULED", startsAt: parseLocal(date, time), endsAt: new Date(parseLocal(date, time).getTime() + 30 * 60_000), cardSubmittedAt: null as Date | null, noShowAt: null as Date | null, attendance: null as string | null });
 
-test("trial state follows the clock: once its time has passed the trial is held", () => {
+test("the clock does not close a trial: once its time has passed it waits for a person's mark", () => {
   const t = trialAt("2026-12-14", "10:00");
   assert.equal(trialState(t, parseLocal("2026-12-14", "09:59")), "UPCOMING");
   assert.equal(trialState(t, parseLocal("2026-12-14", "10:10")), "NOW");
-  assert.equal(trialState(t, parseLocal("2026-12-14", "10:30")), "DONE");
+  assert.equal(trialState(t, parseLocal("2026-12-14", "10:30")), "PENDING");
+  // Days later it still waits.
+  assert.equal(trialState(t, parseLocal("2026-12-20", "10:30")), "PENDING");
 });
 
-test("trial state: cancel beats everything, then the manager's «не пришёл»", () => {
+test("trial state: cancel beats everything, then the manager's mark", () => {
   const now = parseLocal("2026-12-14", "12:00");
   const t = trialAt("2026-12-14", "10:00");
   assert.equal(trialState({ ...t, noShowAt: now }, now), "NO_SHOW");
   assert.equal(trialState({ ...t, cardSubmittedAt: now, attendance: "PRESENT" }, now), "DONE");
   assert.equal(trialState({ ...t, cardSubmittedAt: now, attendance: "ABSENT" }, now), "NO_SHOW");
-  // Closed by the clock as held, then the manager says the client did not come.
   assert.equal(trialState({ ...t, noShowAt: now, cardSubmittedAt: now, attendance: "ABSENT" }, now), "NO_SHOW");
-  // …and corrects it back.
+  // …and corrected back.
   assert.equal(trialState({ ...t, noShowAt: null, cardSubmittedAt: now, attendance: "PRESENT" }, now), "DONE");
   assert.equal(trialState({ ...t, status: "CANCELLED", cardSubmittedAt: now, attendance: "PRESENT" }, now), "CANCELLED");
+  // Marked while the lesson is still running (the client bought at the desk): held at once.
+  const during = parseLocal("2026-12-14", "10:20");
+  assert.equal(trialState({ ...t, cardSubmittedAt: during, attendance: "PRESENT" }, during), "DONE");
+  // A mark taken back: waiting again.
+  assert.equal(trialState({ ...t, cardSubmittedAt: null, noShowAt: null, attendance: "EXPECTED" }, now), "PENDING");
 });
 
-test("only a held or running trial cannot be rescheduled", () => {
-  assert.deepEqual((["UPCOMING", "NOW", "DONE", "NO_SHOW", "CANCELLED"] as const).filter(canReschedule), ["UPCOMING", "NO_SHOW", "CANCELLED"]);
+test("a trial is rescheduled only when it will not happen or the client did not come; the mark is given once it has started", () => {
+  const all = ["UPCOMING", "NOW", "PENDING", "DONE", "NO_SHOW", "CANCELLED"] as const;
+  assert.deepEqual(all.filter(canReschedule), ["UPCOMING", "NO_SHOW", "CANCELLED"]);
+  assert.deepEqual(all.filter(canMark), ["NOW", "PENDING", "DONE", "NO_SHOW"]);
+  assert.equal(noShowReasonText("WARNED"), "предупреждал, запись не отменили");
+  assert.equal(noShowReasonText("SILENT"), "не предупредил");
+  assert.equal(noShowReasonText(null), "");
+  assert.deepEqual([isNoShowReason("WARNED"), isNoShowReason("OTHER"), isNoShowReason(null)], [true, false, false]);
 });
 
 test("cancel reason is shown with its note", () => {

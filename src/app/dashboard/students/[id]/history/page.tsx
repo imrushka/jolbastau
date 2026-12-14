@@ -114,7 +114,7 @@ export default async function StudentHistoryPage({ params, searchParams }: PageP
   const past = student.attendances.filter((a) => a.lesson.startsAt <= now);
   for (const a of past) {
     const l = a.lesson;
-    const state = l.status === "CANCELLED" ? "отменено" : l.cardSubmittedAt ? ATT[a.status] : l.endsAt <= now ? (l.type === "TRIAL" ? "проведён" : "ждёт отметки преподавателя") : "идёт";
+    const state = l.status === "CANCELLED" ? "отменено" : l.cardSubmittedAt ? ATT[a.status] : l.endsAt <= now ? (l.type === "TRIAL" ? "ждёт отметки менеджера" : "ждёт отметки преподавателя") : "идёт";
     ev.push({ at: l.startsAt, kind: "study", title: `${LESSON[l.type]}${l.number ? ` №${l.number}` : ""}: ${state}`, detail: [l.group?.name, l.teacher?.name, l.branch.name].filter(Boolean).join(" · ") });
   }
 

@@ -85,8 +85,8 @@ export default async function LessonPage({ params }: PageProps<"/dashboard/lesso
               <span className="text-sm text-gray-700">{lesson.attendances[0]?.student.name ?? "клиент"}</span>
             </div>
             <p className="mt-2 text-sm text-gray-500">
-              У пробного нет карточки посещаемости. Когда его время проходит, он считается проведённым, а сделка переходит в «Принимают решение».
-              {canEdit ? " Если клиент не пришёл — отметьте это, тогда пробный можно перенести." : " Если клиент не пришёл — скажите менеджеру."}
+              У пробного нет карточки посещаемости, и сам он не закрывается: менеджер отмечает, был клиент или не пришёл. «Был» переводит сделку в «Принимают решение», «Не пришёл» — в «Пробный не пройден», откуда его можно перенести.
+              {!canEdit && " Отметку ставит менеджер — скажите ему, как прошёл пробный."}
             </p>
             {canEdit && (
               <div className="mt-3 flex">
@@ -98,6 +98,7 @@ export default async function LessonPage({ params }: PageProps<"/dashboard/lesso
                   branchId={lesson.branchId}
                   replaced={!!lesson.rescheduledTo || !!lesson.cancelReason?.startsWith("DEAL_CLOSED")}
                   canEdit
+                  noReason={trial === "NO_SHOW" && !lesson.noShowReason}
                 />
               </div>
             )}

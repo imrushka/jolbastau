@@ -6,7 +6,7 @@ import { Check, ExternalLink, Phone, Trash2, X } from "lucide-react";
 import type { LeadFullDTO, LeadTaskDTO, MessageDTO } from "@/lib/crm/dto";
 import { api, fmtDateTime, fmtPhone, money, newId, useLive, useMeta, useNow, type Meta } from "./client";
 import { cancelTrialAction, setTrialOutcomeAction, undoTrialAction } from "../../_actions/trials";
-import { CANCEL_REASONS, canReschedule, TRIAL_STAGE } from "@/lib/lms/trial-rules";
+import { CANCEL_REASONS, canReschedule, NO_SHOW_REASONS, TRIAL_STAGE, type NoShowReason } from "@/lib/lms/trial-rules";
 import { TEMPLATE_PRICE_TG } from "@/lib/crm/rules";
 import { Select } from "../../_ui/controls";
 import { toast } from "../../_ui/toast";
@@ -320,6 +320,8 @@ function Info({ data, meta, patch, act, onOpenLead, onClose, onGone, error }: {
   const reason = meta.reasons.find((r) => r.id === lead.lossReasonId);
   const [dialog, setDialog] = useState<TrialDialogMode | null>(null);
   const [cancelling, setCancelling] = useState(false);
+  /** «Не пришёл» was pressed: the card asks whether the client had warned. */
+  const [absent, setAbsent] = useState(false);
   const [cancelNote, setCancelNote] = useState("");
   const trial = data.trial;
   const live = trial?.state === "UPCOMING" || trial?.state === "NOW";
@@ -362,14 +364,16 @@ function Info({ data, meta, patch, act, onOpenLead, onClose, onGone, error }: {
       toast(r.text ?? "Пробный отменён", { undo: undo ? () => undoTrialAction(undo) : undefined });
     });
 
-  // A trial has no attendance card: it counts as held once its time has passed, unless the manager says otherwise.
-  const trialOutcome = (came: boolean) =>
+  // A trial has no attendance card and the clock does not close it: the manager says how it ended.
+  const trialOutcome = (outcome: "HELD" | "NO_SHOW", reason: NoShowReason | null = null) =>
     act(async () => {
       if (!trial) return;
       const id = trial.id;
-      const r = await setTrialOutcomeAction({ lessonId: id, came });
+      const r = await setTrialOutcomeAction({ lessonId: id, outcome, reason });
       if (r.error) throw new Error(r.error);
-      toast(r.text ?? "Готово", { undo: () => setTrialOutcomeAction({ lessonId: id, came: !came }) });
+      setAbsent(false);
+      const prev = r.prev;
+      toast(r.text ?? "Готово", { undo: prev ? () => setTrialOutcomeAction({ lessonId: id, outcome: prev.outcome, reason: prev.reason }) : undefined });
     });
 
   const openTasks = data.tasks.filter((t) => !t.doneAt);
@@ -516,22 +520,38 @@ function Info({ data, meta, patch, act, onOpenLead, onClose, onGone, error }: {
       <div className="border-b border-gray-100 px-4 py-2.5">
         <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400">Пробный урок</p>
         {trial ? (
-          <div className={`rounded-xl px-3 py-2.5 ring-1 ${trial.state === "NO_SHOW" || trial.state === "CANCELLED" ? "bg-red-50/60 ring-red-200" : "bg-gray-50 ring-gray-200"}`}>
+          <div className={`rounded-xl px-3 py-2.5 ring-1 ${trial.state === "NO_SHOW" || trial.state === "CANCELLED" ? "bg-red-50/60 ring-red-200" : trial.state === "PENDING" ? "bg-amber-50 ring-amber-300" : "bg-gray-50 ring-gray-200"}`}>
             <TrialPatch state={trial.state} reschedules={trial.reschedules} />
             <a href={`/dashboard/lessons/${trial.id}`} className="mt-1 block text-sm font-semibold text-gray-900 hover:underline">{fmtDateTime(trial.startsAt)}</a>
             <p className="text-xs text-gray-600">{[trial.teacherName, trial.branchName, trial.roomName].filter(Boolean).join(" · ")}</p>
             {data.person.other && <p className="text-xs text-gray-600">Придёт: {trial.studentName}</p>}
             {trial.state === "CANCELLED" && trial.cancelReason && <p className="text-xs text-gray-600">Причина: {trial.cancelReason}</p>}
+            {trial.state === "PENDING" && <p className="mt-1 text-xs font-medium text-amber-900">Время пробного прошло. Отметьте, чем он закончился.</p>}
+            {trial.state === "NO_SHOW" && trial.noShowReason && (
+              <p className={`mt-1 text-xs ${trial.noShowReason === "WARNED" ? "font-medium text-amber-800" : "text-gray-600"}`}>
+                {trial.noShowReason === "WARNED" ? "Клиент предупреждал заранее — запись нужно было отменить" : "Не предупредил"}
+              </p>
+            )}
+            {!closed && trial.state === "NO_SHOW" && !trial.noShowReason && !absent && (
+              <div className="mt-1.5 flex flex-wrap items-center gap-1">
+                <span className="text-xs text-gray-600">Предупреждал?</span>
+                <button type="button" onClick={() => void trialOutcome("NO_SHOW", "SILENT")} className="rounded-lg bg-white px-2 py-1 text-xs font-medium text-gray-700 ring-1 ring-gray-300 hover:ring-gray-900">Нет</button>
+                <button type="button" onClick={() => void trialOutcome("NO_SHOW", "WARNED")} className="rounded-lg bg-white px-2 py-1 text-xs font-medium text-gray-700 ring-1 ring-gray-300 hover:ring-gray-900">Да, заранее</button>
+              </div>
+            )}
             {!closed && (
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {canReschedule(trial.state) && (
                   <button type="button" onClick={reschedule} className={`rounded-lg px-2.5 py-1.5 text-xs font-medium ${live ? "bg-white text-gray-700 ring-1 ring-gray-300 hover:ring-gray-900" : "bg-gray-900 text-white hover:bg-gray-800"}`}>Перенести</button>
                 )}
-                {(trial.state === "DONE" || trial.state === "NOW") && (
-                  <button type="button" onClick={() => void trialOutcome(false)} className="rounded-lg bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 ring-1 ring-red-200 hover:ring-red-600">Не пришёл</button>
+                {(trial.state === "PENDING" || trial.state === "NOW") && !absent && (
+                  <button type="button" onClick={() => void trialOutcome("HELD")} className="rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-700">Был на пробном</button>
+                )}
+                {(trial.state === "PENDING" || trial.state === "NOW" || trial.state === "DONE") && !absent && (
+                  <button type="button" onClick={() => setAbsent(true)} className="rounded-lg bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 ring-1 ring-red-200 hover:ring-red-600">Не пришёл</button>
                 )}
                 {trial.state === "NO_SHOW" && (
-                  <button type="button" onClick={() => void trialOutcome(true)} className="rounded-lg bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 ring-1 ring-gray-300 hover:ring-gray-900">Всё-таки был</button>
+                  <button type="button" onClick={() => void trialOutcome("HELD")} className="rounded-lg bg-white px-2.5 py-1.5 text-xs font-medium text-gray-700 ring-1 ring-gray-300 hover:ring-gray-900">Всё-таки был</button>
                 )}
                 {trial.state === "UPCOMING" && !cancelling && (
                   <button type="button" onClick={() => setCancelling(true)} className="rounded-lg bg-white px-2.5 py-1.5 text-xs font-medium text-red-700 ring-1 ring-red-200 hover:ring-red-600">Отменить</button>
@@ -540,6 +560,18 @@ function Info({ data, meta, patch, act, onOpenLead, onClose, onGone, error }: {
             )}
             {!closed && live && !cancelling && (
               <button type="button" onClick={() => setDialog({ kind: "lead", leadId: lead.id, name: data.person.name, friend: true })} className="mt-2 block text-left text-xs text-gray-500 underline hover:text-gray-900">+ Записать ещё одного человека (друга, родственника)</button>
+            )}
+            {absent && !closed && (
+              <div className="mt-2 flex flex-col gap-1">
+                <p className="text-xs font-medium text-gray-700">Клиент предупреждал, что не придёт?</p>
+                {NO_SHOW_REASONS.map(([code, label]) => (
+                  <button key={code} type="button" onClick={() => void trialOutcome("NO_SHOW", code)} className="rounded-lg bg-white px-2.5 py-1.5 text-left text-sm ring-1 ring-gray-200 hover:ring-gray-900">{label}</button>
+                ))}
+                <button type="button" onClick={() => setAbsent(false)} className="pt-0.5 text-left text-xs text-gray-500 hover:text-gray-900">Назад</button>
+              </div>
+            )}
+            {(trial.state === "PENDING" || trial.state === "NOW") && !closed && !absent && (
+              <p className="mt-1.5 text-xs text-gray-500">Купил сразу? Нажмите «Оформить продажу» — пробный отметится сам.</p>
             )}
             {cancelling && (
               <div className="mt-2 flex flex-col gap-1">
@@ -563,7 +595,7 @@ function Info({ data, meta, patch, act, onOpenLead, onClose, onGone, error }: {
             )}
           </>
         )}
-        {trial && !closed && !live && trial.state === "DONE" && <p className="mt-1 text-xs text-gray-400">Пробный проведён.</p>}
+        {trial && !closed && !live && trial.state === "DONE" && <p className="mt-1 text-xs text-gray-400">Клиент был на пробном.</p>}
       </div>
       {dialog && <TrialDialog mode={dialog} onClose={() => setDialog(null)} onDone={() => void act(async () => {})} />}
 
