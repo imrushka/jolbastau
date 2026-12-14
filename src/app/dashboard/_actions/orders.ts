@@ -91,6 +91,8 @@ export const createOrder = formAction(async (fd) => {
       await tx.leadEvent.create({ data: { leadId, kind: "FIELD", authorId: viewer.id, text: `Оформлен заказ на ${fmtMoney(data.amount)}${data.packageName ? `: ${data.packageName}` : ""}` } });
     }
     if (pay > 0) await recordPayment(tx, { saleId: sale.id, amount: pay, method: method(fd), authorId: viewer.id });
+    // No money yet: a deal that was marked won before the order existed goes back to «Принимают решение».
+    else if (leadId) await syncLead(tx, sale.id, viewer.id);
     return { saleId: sale.id, leadId };
   });
   if (leadId) emit({ kind: "lead", leadId });

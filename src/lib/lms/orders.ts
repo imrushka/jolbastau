@@ -71,7 +71,20 @@ export async function resolveLead(tx: Tx, o: { studentId: string; leadId?: strin
 
   // The chat's own deal — not one opened for a friend.
   const mine = await tx.lead.findFirst({ where: { contactId: contact.id, stage: open, OR: [{ studentId: null }, { studentId: student.id }] }, orderBy: { createdAt: "desc" }, select: { id: true } });
-  const lead = mine ?? await startNewDeal(tx, contact, { authorId: o.authorId, why: "Сделка создана при оформлении продажи" });
+  if (mine) return free(mine.id);
+
+  // A deal marked won before any order existed (brought over from amoCRM, where a prepayment counted as a sale):
+  // the order belongs to that deal, and the money then says where it stands. A won deal that already has
+  // an order is a finished sale — the next order starts a new deal.
+  const person = { OR: [{ studentId: null }, { studentId: student.id }] };
+  const wonWithoutOrder = { ...person, contactId: contact.id, stage: { kind: "WON" as const }, sales: { none: { cancelledAt: null } } };
+  const asked = o.leadId ? await tx.lead.findFirst({ where: { ...wonWithoutOrder, id: o.leadId }, select: { id: true } }) : null;
+  if (asked) return asked.id;
+  const latest = await tx.lead.findFirst({ where: { ...person, contactId: contact.id }, orderBy: { createdAt: "desc" }, select: { id: true } });
+  const reuse = latest ? await tx.lead.findFirst({ where: { ...wonWithoutOrder, id: latest.id }, select: { id: true } }) : null;
+  if (reuse) return reuse.id;
+
+  const lead = await startNewDeal(tx, contact, { authorId: o.authorId, why: "Сделка создана при оформлении продажи" });
   return free(lead.id);
 }
 
