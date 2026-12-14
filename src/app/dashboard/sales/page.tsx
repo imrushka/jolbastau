@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import { branchFilter, requireSection } from "@/lib/lms/access";
+import { requireSection, saleScope } from "@/lib/lms/access";
 import { monthRange } from "@/lib/lms/payroll";
 import { CERT_LABEL, certState, contentsText, ORDER_STATUS_LABEL, orderState } from "@/lib/lms/pricing";
 import { fmtDate, fmtDateTime, fmtMoney } from "@/lib/lms/time";
@@ -17,7 +17,7 @@ export default async function SalesPage({ searchParams }: PageProps<"/dashboard/
   // Trials used to be a tab here; they have their own section now.
   if (sp.tab === "trials") redirect(`/dashboard/trials${typeof sp.student === "string" ? `?student=${encodeURIComponent(sp.student)}` : ""}`);
   const tab = TABS.find(([k]) => k === sp.tab)?.[0] ?? "sales";
-  const scope = branchFilter(viewer);
+  const scope = saleScope(viewer);
   const month = monthRange();
 
   const tabs = (

@@ -3,7 +3,7 @@
 import { redirect } from "next/navigation";
 import { refresh } from "next/cache";
 import { prisma } from "@/lib/prisma";
-import { assertBranch, requireRole, type Viewer } from "@/lib/lms/access";
+import { AccessError, canSellFor, requireRole, type Viewer } from "@/lib/lms/access";
 import { emit } from "@/lib/crm/bus";
 import { cancelOrder, cancelPayment, currentPriceList, launchCert, lockSale, receiveCert, recordPayment, resolveLead, syncLead } from "@/lib/lms/orders";
 import { MIN_PAYMENT, orderState, parsePrices, priceOrder, type OrderInput, type PriceData } from "@/lib/lms/pricing";
@@ -110,10 +110,16 @@ function paidOn(fd: FormData, viewer: Viewer): Date | null {
   return parseLocal(day, "12:00");
 }
 
+function assertSells(viewer: Viewer, branch: { id: string; online: boolean }) {
+  if (!canSellFor(viewer, branch)) throw new AccessError("Это не ваш филиал");
+}
+
 async function pickBranch(viewer: Viewer, fd: FormData) {
-  const branchId = viewer.role === "BRANCH_MANAGER" ? viewer.branchId : opt(fd, "branchId");
+  const branchId = opt(fd, "branchId") ?? (viewer.role === "BRANCH_MANAGER" ? viewer.branchId : null);
   if (!branchId) throw new UserError("Выберите филиал — от него зависит прайс");
-  return prisma.branch.findUniqueOrThrow({ where: { id: branchId } });
+  const branch = await prisma.branch.findUniqueOrThrow({ where: { id: branchId } });
+  assertSells(viewer, branch);
+  return branch;
 }
 
 /** A new order: for a client from a deal, an existing student, or someone who just walked in. The first payment can be taken at once. */
@@ -164,7 +170,7 @@ export const updateOrder = formAction(async (fd) => {
     await lockSale(tx, id);
     const sale = await tx.sale.findUnique({ where: { id }, include: { payments: true, branch: true, priceList: true } });
     if (!sale || !sale.branch) throw new UserError("Заказ не найден");
-    if (viewer.role === "BRANCH_MANAGER") assertBranch(viewer, sale.branch.id);
+    assertSells(viewer, sale.branch);
     const state = orderState(sale);
     if (state.status === "CANCELLED") throw new UserError("Заказ отменён");
     // A paid order is closed for sellers; those who answer for the branch can still correct a record entered afterwards.
@@ -215,11 +221,11 @@ export const setOrderDate = formAction(async (fd) => {
     if (paymentId && !payment) throw new UserError("Платёж не найден");
     const saleId = payment?.saleId ?? req(fd, "saleId", "Заказ");
     await lockSale(tx, saleId);
-    const sale = await tx.sale.findUnique({ where: { id: saleId } });
+    const sale = await tx.sale.findUnique({ where: { id: saleId }, include: { branch: true } });
     if (!sale) throw new UserError("Заказ не найден");
     if (viewer.role === "BRANCH_MANAGER") {
-      if (!sale.branchId) throw new UserError("Заказ без филиала меняет администратор");
-      assertBranch(viewer, sale.branchId);
+      if (!sale.branch) throw new UserError("Заказ без филиала меняет администратор");
+      assertSells(viewer, sale.branch);
     }
     const was = payment ? payment.createdAt : sale.createdAt;
     if (todayLocal(was) === day) return null;

@@ -59,6 +59,8 @@ export const SECTION_ROLES = {
   teachers: ["ADMIN", "BRANCH_MANAGER"],
   branches: ["ADMIN", "BRANCH_MANAGER"],
   tasks: ["ADMIN", "BRANCH_MANAGER"],
+  // What the staff earn: each person sees their own, the administrator sees everyone's and sets the terms.
+  pay: ["ADMIN", "BRANCH_MANAGER", "SALES"],
   staff: ["ADMIN"],
 } as const satisfies Record<string, readonly Role[]>;
 
@@ -92,6 +94,19 @@ export function canManageBranch(viewer: Viewer, branchId: string): boolean {
 
 export function assertBranch(viewer: Viewer, branchId: string) {
   if (!canManageBranch(viewer, branchId)) throw new AccessError("Это не ваш филиал");
+}
+
+/**
+ * Who may sell for a branch. An online branch has no manager of its own, so every branch
+ * manager sells for it next to their own branch; admin and sales managers sell for any.
+ */
+export function canSellFor(viewer: Viewer, branch: { id: string; online: boolean }): boolean {
+  return viewer.role !== "BRANCH_MANAGER" || branch.online || viewer.branchId === branch.id;
+}
+
+/** Prisma `where` for orders a branch manager answers for: their branch and the online ones. Everything for the rest. */
+export function saleScope(viewer: Viewer): { OR?: ({ branchId: string } | { branch: { online: boolean } })[] } {
+  return viewer.role === "BRANCH_MANAGER" && viewer.branchId ? { OR: [{ branchId: viewer.branchId }, { branch: { online: true } }] } : {};
 }
 
 /** Prisma `where` fragment limiting data to the viewer's branch (none for everyone else). */

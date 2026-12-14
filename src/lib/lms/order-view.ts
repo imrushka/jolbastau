@@ -7,7 +7,7 @@ import type { BranchPrices } from "@/app/dashboard/sales/order-fields";
 /** Branches the viewer may sell in, each with its current price version (branches without prices are left out). */
 export async function sellableBranches(viewer: Viewer): Promise<BranchPrices[]> {
   const rows = await prisma.branch.findMany({
-    where: viewer.role === "BRANCH_MANAGER" && viewer.branchId ? { id: viewer.branchId } : {},
+    where: viewer.role === "BRANCH_MANAGER" && viewer.branchId ? { OR: [{ id: viewer.branchId }, { online: true }] } : {},
     orderBy: [{ online: "asc" }, { name: "asc" }],
     include: { priceLists: { orderBy: { createdAt: "desc" }, take: 1 } },
   });

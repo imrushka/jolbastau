@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import { canSee, requireSection } from "@/lib/lms/access";
+import { canSee, canSellFor, requireSection } from "@/lib/lms/access";
 import { CERT_LABEL, certState, contentsText, ORDER_STATUS_LABEL, orderState, parsePrices, PAY_METHODS } from "@/lib/lms/pricing";
 import { sellableBranches } from "@/lib/lms/order-view";
 import { fmtDate, fmtDateTime, fmtMoney, todayLocal } from "@/lib/lms/time";
@@ -27,7 +27,7 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
     },
   });
   if (!sale) notFound();
-  if (viewer.role === "BRANCH_MANAGER" && sale.branchId !== viewer.branchId) notFound();
+  if (viewer.role === "BRANCH_MANAGER" && !(sale.branch && canSellFor(viewer, sale.branch))) notFound();
   if (viewer.role === "SALES" && sale.managerId !== viewer.id) notFound();
 
   const state = orderState(sale);
