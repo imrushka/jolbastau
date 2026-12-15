@@ -12,6 +12,6 @@ export async function sellableBranches(viewer: Viewer): Promise<BranchPrices[]> 
     include: { priceLists: { orderBy: { createdAt: "desc" }, take: 1 } },
   });
   return rows.filter((b) => b.priceLists.length).map((b) => ({
-    id: b.id, name: b.name, online: b.online, autodrom: b.autodrom, maxDiscountPct: b.maxDiscountPct, prices: parsePrices(b.priceLists[0].data), since: fmtDate(b.priceLists[0].createdAt),
+    id: b.id, name: b.name, online: b.online, autodrom: b.autodrom, workDays: b.workDays, maxDiscountPct: b.maxDiscountPct, prices: parsePrices(b.priceLists[0].data), since: fmtDate(b.priceLists[0].createdAt),
   }));
 }

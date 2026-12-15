@@ -75,6 +75,8 @@ export interface LeadFullDTO {
   order: {
     id: string; packageName: string | null; contents: string; amount: number; paid: number; due: number;
     status: "CANCELLED" | "UNPAID" | "PREPAID" | "PAID"; discountPct: number;
+    /** «Доплатит до»: what to say about the debt's promised day, and whether that day has come or passed. */
+    dueText: string; dueUrgent: boolean;
     cert: { status: "NONE" | "WAIT_PAYMENT" | "TO_LAUNCH" | "IN_PROGRESS" | "READY" | "RECEIVED"; daysLeft: number | null };
   } | null;
   /** The same client's other deals. */

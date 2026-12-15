@@ -9,6 +9,7 @@
 import { Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, Clock, Search } from "lucide-react";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
+import { isPayDay } from "@/lib/lms/due";
 import { addDays, minutesToTime, SLOT_MIN, startOfWeek, timeToMinutes, todayLocal, WEEKDAY_SHORT } from "@/lib/lms/time";
 import { inputCls, type Option } from "./ui";
 
@@ -359,7 +360,8 @@ function shiftMonth(date: string, n: number): string {
   return day > last ? last : day;
 }
 
-export function DateInput({ min, max, ...p }: FieldProps & { /** Earliest and latest day that can be picked, YYYY-MM-DD. */ min?: string; max?: string }) {
+export function DateInput({ min, max, workDays, ...p }: FieldProps & { /** Earliest and latest day that can be picked, YYYY-MM-DD. */ min?: string; max?: string; /** Only working days can be picked: these ISO weekdays, holidays left out. */ workDays?: number[] }) {
+  const closed = (d: string) => !!workDays && !isPayDay(d, workDays);
   const { anchor, panel, place, open: isOpen, show, hide } = usePopover(372, 288);
   const [value, setInner] = useFieldValue(p.value, p.defaultValue, anchor);
   const [cal, setCal] = useState({ cursor: "", today: "" });
@@ -377,7 +379,7 @@ export function DateInput({ min, max, ...p }: FieldProps & { /** Earliest and la
     show();
   };
   const pick = (d: string) => {
-    if (d && ((min && d < min) || (max && d > max))) return;
+    if (d && ((min && d < min) || (max && d > max) || closed(d))) return;
     flushSync(() => {
       setInner(d);
       p.onChange?.(d);
@@ -415,7 +417,7 @@ export function DateInput({ min, max, ...p }: FieldProps & { /** Earliest and la
   const view = cal.cursor ? firstOfMonth(cal.cursor) : "";
   const gridStart = view ? startOfWeek(view) : "";
   const days = (view ? Array.from({ length: 42 }, (_, i) => addDays(gridStart, i)) : []).map((date) => {
-    const off = (min !== undefined && date < min) || (max !== undefined && date > max);
+    const off = (min !== undefined && date < min) || (max !== undefined && date > max) || closed(date);
     const isValue = date === value;
     const look = isValue
       ? "bg-gray-900 font-semibold text-white"
@@ -475,7 +477,7 @@ export function DateInput({ min, max, ...p }: FieldProps & { /** Earliest and la
           ))}
         </div>
         <div className="mt-2 flex items-center justify-between border-t border-gray-100 pt-2 text-xs">
-          <button type="button" tabIndex={-1} onClick={() => pick(cal.today)} disabled={(min !== undefined && cal.today < min) || (max !== undefined && cal.today > max)} className="rounded-md px-2 py-1 font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-40">Сегодня</button>
+          <button type="button" tabIndex={-1} onClick={() => pick(cal.today)} disabled={(min !== undefined && cal.today < min) || (max !== undefined && cal.today > max) || (!!cal.today && closed(cal.today))} className="rounded-md px-2 py-1 font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-40">Сегодня</button>
           {!p.required && valid && <button type="button" tabIndex={-1} onClick={() => pick("")} className="rounded-md px-2 py-1 text-gray-500 hover:bg-gray-100">Очистить</button>}
         </div>
       </Panel>

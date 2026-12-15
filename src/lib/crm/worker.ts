@@ -4,8 +4,9 @@ import { processPayload, type WzPayload } from "./inbound";
 import { flushOutbox } from "./outbound";
 import { getSettings } from "./settings";
 import { askTrialOutcomes } from "@/lib/lms/trial-settle";
+import { askGroupDebts } from "@/lib/lms/due-watch";
 
-interface WorkerState { timer?: NodeJS.Timeout; busy: boolean; lastPrune: number; lastTrials?: number }
+interface WorkerState { timer?: NodeJS.Timeout; busy: boolean; lastPrune: number; lastTrials?: number; lastDebts?: number }
 const g = globalThis as unknown as { crmWorker?: WorkerState };
 
 /** Processes a stored webhook; on failure it stays in the table and the worker tries again. */
@@ -39,6 +40,12 @@ async function tick(state: WorkerState) {
     if (Date.now() - (state.lastTrials ?? 0) > 20_000) {
       state.lastTrials = Date.now();
       await askTrialOutcomes();
+    }
+
+    // A debtor whose group starts in two days (or already runs): the manager gets a task, once per order.
+    if (Date.now() - (state.lastDebts ?? 0) > 300_000) {
+      state.lastDebts = Date.now();
+      await askGroupDebts();
     }
 
     if (Date.now() - state.lastPrune > 3600_000) {

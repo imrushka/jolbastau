@@ -5,7 +5,7 @@ import { branchRule, MIN_PAYMENT, PAY_METHODS, priceOrder, type PriceData } from
 import { DateInput, Select } from "../_ui/controls";
 import { Field, inputCls, toOptions } from "../_ui/ui";
 
-export interface BranchPrices { id: string; name: string; online: boolean; /** Sells driving only, no theory. */ autodrom: boolean; maxDiscountPct: number; prices: PriceData; since: string }
+export interface BranchPrices { id: string; name: string; online: boolean; /** Sells driving only, no theory. */ autodrom: boolean; maxDiscountPct: number; prices: PriceData; since: string; /** ISO weekdays the branch takes payments on. */ workDays: number[] }
 
 export interface OrderInitial {
   packageId: string | null; theory: boolean; autodromHours: number; cityHours: number; ownCarHours: number; pdd: boolean; med073: boolean;
@@ -30,6 +30,7 @@ export function OrderFields({ branches, branchId, lockBranch = false, initial, w
   const [bid, setBid] = useState(branchId && branches.some((b) => b.id === branchId) ? branchId : branches.length === 1 ? branches[0].id : "");
   const [o, setO] = useState<OrderInitial>(initial ?? EMPTY);
   const [pay, setPay] = useState("");
+  const [dueDay, setDueDay] = useState("");
   const [manual, setManual] = useState(!!initial?.manualPrice);
   const [manualAmount, setManualAmount] = useState(initial?.manualPrice && initial.manualAmount ? String(initial.manualAmount) : "");
   const [manualName, setManualName] = useState(initial?.manualPrice ? initial.packageName ?? "" : "");
@@ -198,6 +199,14 @@ export function OrderFields({ branches, branchId, lockBranch = false, initial, w
               <Field label="Способ оплаты">
                 <Select name="payMethod" defaultValue="KASPI" options={PAY_METHODS.map(([value, label]) => ({ value, label }))} />
               </Field>
+              {total > 0 && (Number(pay) || 0) < total && (
+                <Field
+                  label={(Number(pay) || 0) > 0 ? "Доплатит до" : "Оплатит до"}
+                  hint={(Number(pay) || 0) > 0 ? `спросите клиента, когда он внесёт остаток ${money(total - (Number(pay) || 0))}; только рабочие дни филиала` : "необязательно, пока денег не взяли; только рабочие дни филиала"}
+                >
+                  <DateInput name="dueDay" value={dueDay} onChange={setDueDay} min={today || undefined} workDays={branch.workDays} required={(Number(pay) || 0) > 0} placeholder="выберите день" />
+                </Field>
+              )}
               {canManual && today && (
                 <Field label="Дата продажи" hint="сегодня или раньше — на этот день запишутся продажа и выручка">
                   <DateInput name="paidOn" defaultValue={today} max={today} required />

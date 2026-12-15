@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { branchFilter, requireSection, saleScope, type Viewer } from "@/lib/lms/access";
+import { debtRank, GROUP_WARN_DAYS, URGENT_RANK } from "@/lib/lms/due";
+import { orderState } from "@/lib/lms/pricing";
 import { getBalances } from "@/lib/lms/queries";
 import { loadPay } from "@/lib/lms/pay-data";
 import { hours, monthRange, workload } from "@/lib/lms/payroll";
@@ -52,6 +54,16 @@ export default async function DashboardHome() {
       take: 10,
     }),
   ]);
+  // Debts that need a person now: the promised day has come or passed, or the debtor's group runs or is about to start.
+  const urgentDebts = (await prisma.sale.findMany({
+    where: { AND: [salesScope, { cancelledAt: null }, { OR: [{ dueDay: { lte: today } }, { theoryFormat: "OFFLINE", student: { memberships: { some: { leftAt: null } } } }] }] },
+    select: { amount: true, cancelledAt: true, dueDay: true, theoryFormat: true, payments: { select: { amount: true, cancelledAt: true } }, student: { select: { memberships: { where: { leftAt: null }, select: { group: { select: { firstLessonAt: true } } } } } } },
+  })).map((s) => {
+    const st = orderState(s);
+    const groupDay = s.theoryFormat === "OFFLINE" && s.student.memberships[0] ? todayLocal(s.student.memberships[0].group.firstLessonAt) : null;
+    return { due: st.due, rank: st.due > 0 ? debtRank({ due: st.due, paid: st.paid, dueDay: s.dueDay, groupDay }, today) : 99 };
+  }).filter((d) => d.rank <= URGENT_RANK);
+  const inGroups = urgentDebts.filter((d) => d.rank <= 1).length;
   const balances = await getBalances(theoryBuyers.map((s) => s.id));
   const waiting = theoryBuyers.filter((s) => (balances.get(s.id)?.theory.remaining ?? 0) > 0);
 
@@ -108,6 +120,16 @@ export default async function DashboardHome() {
           hint={`${monthSales._count} платежей`}
         />
       </div>
+
+      {urgentDebts.length > 0 && (
+        <Link href="/dashboard/sales?tab=debts" className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-red-50 px-5 py-3 text-sm text-red-900 ring-1 ring-red-300 hover:bg-red-100">
+          <span>
+            <b>Долги требуют внимания: {urgentDebts.length} на {fmtMoney(urgentDebts.reduce((n, d) => n + d.due, 0))}.</b>{" "}
+            {[inGroups > 0 && `В группах, которые идут или начинаются в ближайшие ${GROUP_WARN_DAYS} дня: ${inGroups}`, urgentDebts.length - inGroups > 0 && `день доплаты прошёл или сегодня: ${urgentDebts.length - inGroups}`].filter(Boolean).join("; ")}.
+          </span>
+          <span className="font-medium underline">Открыть долги</span>
+        </Link>
+      )}
 
       {unmarkedTrials > 0 && (
         <Link href="/dashboard/trials?when=attention&state=PENDING" className="mb-6 flex flex-wrap items-center justify-between gap-2 rounded-2xl bg-amber-50 px-5 py-3 text-sm text-amber-900 ring-1 ring-amber-300 hover:bg-amber-100">

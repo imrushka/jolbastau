@@ -3,13 +3,15 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { canSee, canSellFor, requireSection } from "@/lib/lms/access";
 import { CERT_LABEL, certState, contentsText, ORDER_STATUS_LABEL, orderState, parsePrices, PAY_METHODS } from "@/lib/lms/pricing";
+import { dayText, dueState, groupRisk } from "@/lib/lms/due";
 import { sellableBranches } from "@/lib/lms/order-view";
 import { fmtDate, fmtDateTime, fmtMoney, todayLocal } from "@/lib/lms/time";
-import { addPayment, cancelSale, markOrder, setOrderDate, undoPayment, updateOrder } from "../../_actions/orders";
+import { addPayment, cancelSale, markOrder, moveDueDay, setOrderDate, undoPayment, updateOrder } from "../../_actions/orders";
 import { DateInput, Select } from "../../_ui/controls";
 import { ActionForm, ConfirmButton, SubmitButton } from "../../_ui/form";
 import { Badge, Card, Field, inputCls, PageHeader } from "../../_ui/ui";
 import { OrderFields } from "../order-fields";
+import { PayFields } from "./pay-fields";
 
 const STATUS_TONE = { CANCELLED: "gray", UNPAID: "red", PREPAID: "amber", PAID: "green" } as const;
 const METHOD = Object.fromEntries(PAY_METHODS) as Record<string, string>;
@@ -41,11 +43,17 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
   const editable = payable || (state.status === "PAID" && canBackfill);
   const dateCls = "rounded-lg border border-gray-300 bg-white px-2 py-1 text-xs";
   const today = todayLocal();
+  // «Доплатит до»: an offline course is paid by the start of the client's group, while that start is still ahead.
+  const due = dueState({ due: state.status === "CANCELLED" ? 0 : state.due, dueDay: sale.dueDay }, today);
+  const groupDay = sale.theoryFormat === "OFFLINE" && group ? todayLocal(group.firstLessonAt) : null;
+  const capDay = groupDay && groupDay >= today ? groupDay : null;
+  const risk = state.due > 0 && state.status !== "CANCELLED" ? groupRisk(groupDay, today) : null;
+  const workDays = sale.branch?.workDays ?? [1, 2, 3, 4, 5, 6, 7];
 
   // Editing: an order with money on it keeps its price version; an unpaid one follows the branch's current prices.
   let branches = editable && sale.branch ? (await sellableBranches(viewer)).filter((b) => b.id === sale.branchId) : [];
   if (editable && sale.branch && state.paid > 0 && sale.priceList) {
-    branches = [{ id: sale.branch.id, name: sale.branch.name, online: sale.branch.online, autodrom: sale.branch.autodrom, maxDiscountPct: sale.branch.maxDiscountPct, prices: parsePrices(sale.priceList.data), since: fmtDate(sale.priceList.createdAt) }];
+    branches = [{ id: sale.branch.id, name: sale.branch.name, online: sale.branch.online, autodrom: sale.branch.autodrom, workDays: sale.branch.workDays, maxDiscountPct: sale.branch.maxDiscountPct, prices: parsePrices(sale.priceList.data), since: fmtDate(sale.priceList.createdAt) }];
   }
 
   return (
@@ -85,6 +93,39 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
                 Предоплата: клиент должен доплатить {fmtMoney(state.due)}{sale.theoryFormat === "OFFLINE" ? (group ? ` до начала занятий («${group.name}», ${fmtDate(group.firstLessonAt)})` : " до начала занятий в группе") : ""}.
               </p>
             )}
+            {risk && (
+              <p className="mt-2 rounded-lg bg-red-50 px-3 py-2 text-sm font-medium text-red-800">
+                {risk === "STARTED" ? `Группа «${group!.name}» уже идёт, а долг ${fmtMoney(state.due)} не закрыт.` : `Группа «${group!.name}» начинается ${fmtDate(group!.firstLessonAt)}, а долг ${fmtMoney(state.due)} ещё не закрыт.`} Занятия не блокируются — договоритесь с клиентом об оплате.
+              </p>
+            )}
+            {payable && state.due > 0 && (
+              <div className="mt-3 border-t border-gray-100 pt-3">
+                <p className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="font-medium text-gray-700">{state.paid > 0 ? "Доплатит до" : "Оплатит до"}:</span>
+                  {sale.dueDay ? <span className="font-semibold">{dayText(sale.dueDay)}</span> : <span className="text-gray-500">день не указан</span>}
+                  {due.state === "OVERDUE" && <Badge tone="red">просрочено на {due.days} дн.</Badge>}
+                  {due.state === "TODAY" && <Badge tone="amber">сегодня</Badge>}
+                  {due.state === "AHEAD" && <Badge tone="gray">через {due.days} дн.</Badge>}
+                  {sale.dueDay && groupDay && sale.dueDay > groupDay && <Badge tone="red">позже начала группы</Badge>}
+                  {sale.dueMoves > 0 && <span className="text-xs text-gray-500">переносили: {sale.dueMoves} раз(а)</span>}
+                </p>
+                <ActionForm action={moveDueDay} className="mt-2 flex flex-wrap items-end gap-2" resetOnSuccess>
+                  <input type="hidden" name="saleId" value={sale.id} />
+                  <div className="flex w-48 flex-col gap-1 text-sm"><span className="text-xs text-gray-500">{sale.dueDay ? "Перенести на" : "Когда клиент заплатит"}</span>
+                    <DateInput key={sale.dueDay ?? "none"} name="dueDay" min={today} max={capDay ?? undefined} workDays={workDays} required placeholder="выберите день" />
+                  </div>
+                  {sale.dueDay && (
+                    <label className="flex min-w-44 flex-1 flex-col gap-1 text-sm"><span className="text-xs text-gray-500">Почему переносится</span>
+                      <input name="reason" required maxLength={200} placeholder="например: зарплата 5-го" className={inputCls} />
+                    </label>
+                  )}
+                  <SubmitButton variant="secondary">{sale.dueDay ? "Перенести" : "Сохранить"}</SubmitButton>
+                </ActionForm>
+                <p className="mt-1.5 text-xs text-gray-500">
+                  Только рабочие дни филиала{capDay ? `, не позже начала группы (${dayText(capDay)})` : sale.theoryFormat === "OFFLINE" && !group ? ". Группа ещё не выбрана — когда студент попадёт в группу, день должен быть не позже её начала" : ""}.
+                </p>
+              </div>
+            )}
           </Card>
 
           <Card title="Оплаты">
@@ -114,9 +155,7 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
             {payable && (
               <ActionForm action={addPayment} className="mt-4 flex flex-wrap items-end gap-2 border-t border-gray-100 pt-4" resetOnSuccess>
                 <input type="hidden" name="saleId" value={sale.id} />
-                <label className="flex w-36 flex-col gap-1 text-sm"><span className="font-medium text-gray-700">Сумма, ₸</span>
-                  <input name="payAmount" type="number" min={1} max={state.due} required defaultValue={state.due} className={inputCls} />
-                </label>
+                <PayFields key={`${state.due}:${sale.dueDay}`} due={state.due} dueDay={sale.dueDay} today={today} workDays={workDays} capDay={capDay} />
                 <label className="flex min-w-44 flex-1 flex-col gap-1 text-sm"><span className="font-medium text-gray-700">Способ</span>
                   <Select name="payMethod" defaultValue="KASPI" options={PAY_METHODS.map(([value, label]) => ({ value, label }))} />
                 </label>

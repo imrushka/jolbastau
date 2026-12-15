@@ -2,6 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { requireSection, saleScope, sellBranchScope } from "@/lib/lms/access";
+import { dayText, debtRank, dueState, groupRisk, URGENT_RANK } from "@/lib/lms/due";
 import { monthRange } from "@/lib/lms/payroll";
 import { CERT_LABEL, certState, contentsText, ORDER_STATUS_LABEL, orderState } from "@/lib/lms/pricing";
 import { addDays, fmtDate, fmtDateTime, fmtMoney, parseLocal, todayLocal } from "@/lib/lms/time";
@@ -70,33 +71,56 @@ export default async function SalesPage({ searchParams }: PageProps<"/dashboard/
   const now = new Date();
 
   if (tab === "debts") {
+    const today = todayLocal(now);
     const rows = (await prisma.sale.findMany({ where: { ...salesScope, cancelledAt: null }, include, orderBy: { createdAt: "asc" } }))
-      .map((s) => ({ s, st: orderState(s), group: s.student.memberships[0]?.group ?? null }))
+      .map((s) => {
+        const st = orderState(s);
+        const group = s.theoryFormat === "OFFLINE" ? s.student.memberships[0]?.group ?? null : null;
+        const groupDay = group ? todayLocal(group.firstLessonAt) : null;
+        const due = dueState({ due: st.due, dueDay: s.dueDay }, today);
+        // What needs a person today: a group that runs or is about to start with the debt open, a promised day that has passed or is today.
+        const risk = groupRisk(groupDay, today);
+        const late = !!s.dueDay && !!groupDay && s.dueDay > groupDay;
+        const rank = debtRank({ due: st.due, paid: st.paid, dueDay: s.dueDay, groupDay }, today);
+        return { s, st, group, due, risk, late, rank };
+      })
       .filter((r) => r.st.due > 0)
-      .sort((a, b) => (a.group?.firstLessonAt.getTime() ?? Infinity) - (b.group?.firstLessonAt.getTime() ?? Infinity));
+      .sort((a, b) => a.rank - b.rank || (a.s.dueDay ?? "9999").localeCompare(b.s.dueDay ?? "9999") || (a.group?.firstLessonAt.getTime() ?? Infinity) - (b.group?.firstLessonAt.getTime() ?? Infinity));
+    const urgent = rows.filter((r) => r.rank <= URGENT_RANK);
     return (
       <>
         {header}{tabs}
-        <div className="mb-6 grid gap-4 sm:grid-cols-3">
+        <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <Stat label="Заказов с долгом" value={rows.length} />
           <Stat label="Клиенты должны" value={fmtMoney(rows.reduce((n, r) => n + r.st.due, 0))} />
           <Stat label="Внесено предоплатами" value={fmtMoney(rows.reduce((n, r) => n + r.st.paid, 0))} />
+          <Stat label="Требуют внимания" value={urgent.length} hint={urgent.length ? `на ${fmtMoney(urgent.reduce((n, r) => n + r.st.due, 0))}: день доплаты прошёл или сегодня, либо группа уже идёт или вот-вот начнётся` : "просроченных доплат и должников в стартующих группах нет"} />
         </div>
-        <Table head={["Студент", "Состав", "Сумма", "Внесено", "Должен", "Группа", "Оформлен"]} empty="Долгов нет: все заказы оплачены полностью">
-          {rows.map(({ s, st, group }) => {
-            const days = group ? Math.ceil((group.firstLessonAt.getTime() - now.getTime()) / DAY) : null;
+        <Table head={["Студент", "Состав", "Сумма", "Внесено", "Должен", "Доплатит до", "Группа", "Оформлен"]} empty="Долгов нет: все заказы оплачены полностью">
+          {rows.map(({ s, st, group, due, risk, late, rank }) => {
+            // Whole calendar days until the first lesson, the same way the warning counts them.
+            const days = group ? Math.round((Date.parse(`${todayLocal(group.firstLessonAt)}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / DAY) : null;
             return (
-              <tr key={s.id} className="hover:bg-gray-50">
+              <tr key={s.id} className={rank <= URGENT_RANK ? "bg-red-50/40 hover:bg-red-50/70" : "hover:bg-gray-50"}>
                 <Td><Link href={`/dashboard/sales/${s.id}`} className="font-medium hover:underline">{s.student.name}</Link><div className="text-xs text-gray-500">{s.student.phone}</div></Td>
-                <Td className="text-gray-600">{s.packageName ?? contentsText(s)}</Td>
+                <Td className="text-gray-600">{s.packageName ?? contentsText(s)}<div className="text-xs text-gray-400">{s.branch?.name}</div></Td>
                 <Td>{fmtMoney(s.amount)}</Td>
                 <Td>{fmtMoney(st.paid)}</Td>
                 <Td className="font-semibold text-red-700">{fmtMoney(st.due)}</Td>
                 <Td>
+                  {s.dueDay ? <span className="whitespace-nowrap">{dayText(s.dueDay)}</span> : <span className="text-gray-400">не указан</span>}
+                  <span className="mt-0.5 flex flex-wrap gap-1">
+                    {due.state === "OVERDUE" && <Badge tone="red">просрочено {due.days} дн.</Badge>}
+                    {due.state === "TODAY" && <Badge tone="amber">сегодня</Badge>}
+                    {late && <Badge tone="red">позже начала группы</Badge>}
+                    {s.dueMoves > 0 && <Badge tone="gray">переносили {s.dueMoves}×</Badge>}
+                  </span>
+                </Td>
+                <Td>
                   {group ? (
                     <span className="flex flex-wrap items-center gap-1.5">
                       {group.name}
-                      <Badge tone={days! <= 0 ? "red" : days! <= 3 ? "amber" : "gray"}>{days! <= 0 ? "занятия уже идут" : `начало через ${days} дн.`}</Badge>
+                      <Badge tone={risk === "STARTED" ? "red" : risk === "SOON" ? "amber" : "gray"}>{days! <= 0 ? "занятия уже идут" : `начало через ${days} дн.`}</Badge>
                     </span>
                   ) : s.theoryFormat === "OFFLINE" ? <span className="text-gray-400">не в группе</span> : "—"}
                 </Td>
@@ -105,6 +129,7 @@ export default async function SalesPage({ searchParams }: PageProps<"/dashboard/
             );
           })}
         </Table>
+        <p className="mt-2 text-xs text-gray-500">Сверху — те, с кем нужно связаться сейчас. Занятия должникам не блокируются: система только показывает долг.</p>
       </>
     );
   }

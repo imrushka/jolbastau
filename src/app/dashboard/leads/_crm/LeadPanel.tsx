@@ -319,6 +319,7 @@ function OrderBox({ order }: { order: NonNullable<LeadFullDTO["order"]> }) {
         {money(order.amount)}{order.discountPct > 0 && <span className="text-gray-500"> (скидка {order.discountPct}%)</span>}
         {order.status === "PREPAID" && <> · внесено {money(order.paid)} · <span className="font-semibold text-red-700">долг {money(order.due)}</span></>}
       </p>
+      {order.dueText && <p className={`mt-0.5 text-xs ${order.dueUrgent ? "font-semibold text-red-700" : "text-gray-500"}`}>{order.dueText[0].toUpperCase() + order.dueText.slice(1)}</p>}
       {cert && <p className={`mt-0.5 text-xs ${urgent ? "font-semibold text-red-700" : "text-gray-500"}`}>Сертификат: {cert}{order.cert.status === "IN_PROGRESS" && `, ещё ${order.cert.daysLeft} дн.`}</p>}
       <a href={`/dashboard/sales/${order.id}`} className="mt-1.5 inline-flex rounded-lg bg-gray-900 px-2.5 py-1.5 text-xs font-medium text-white hover:bg-gray-800">
         {order.status === "UNPAID" || order.status === "PREPAID" ? "Принять оплату / открыть заказ" : "Открыть заказ"}

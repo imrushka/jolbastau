@@ -5,7 +5,7 @@ import { refresh } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { AccessError, canSellFor, requireRole, type Viewer } from "@/lib/lms/access";
 import { emit } from "@/lib/crm/bus";
-import { cancelOrder, cancelPayment, currentPriceList, launchCert, lockSale, receiveCert, recordPayment, resolveLead, syncLead } from "@/lib/lms/orders";
+import { cancelOrder, cancelPayment, currentPriceList, launchCert, lockSale, receiveCert, recordPayment, resolveLead, setDueDay, syncLead } from "@/lib/lms/orders";
 import { branchRule, isDrivingPackage, MIN_PAYMENT, orderState, parsePrices, priceOrder, type OrderInput, type PriceData } from "@/lib/lms/pricing";
 import { THEORY_COURSE_MIN } from "@/lib/lms/schedule";
 import { heldByPurchaseTx } from "@/lib/lms/trials";
@@ -144,6 +144,9 @@ export const createOrder = formAction(async (fd) => {
   const pay = int(fd, "payAmount", { label: "Оплата сейчас" });
   if (pay > data.amount) throw new UserError(`Оплата больше суммы заказа (${fmtMoney(data.amount)})`);
   if (pay > 0 && pay < Math.min(MIN_PAYMENT, data.amount)) throw new UserError(`Минимальная предоплата — ${fmtMoney(MIN_PAYMENT)}`);
+  // A debt is left: the manager asks the client when the rest will come. With no money taken yet the day is optional.
+  const dueDay = pay < data.amount ? opt(fd, "dueDay") : null;
+  if (pay > 0 && pay < data.amount && !dueDay) throw new UserError("Предоплата: укажите, до какого дня клиент доплатит остаток — спросите его");
   const managerId = viewer.role === "ADMIN" ? opt(fd, "managerId") ?? viewer.id : viewer.id;
 
   const { saleId, leadId } = await prisma.$transaction(async (tx) => {
@@ -161,7 +164,8 @@ export const createOrder = formAction(async (fd) => {
     }
     // Buying at the desk right after the trial is the mark itself: a started trial without one counts as held.
     await heldByPurchaseTx(tx, { leadId, studentId }, viewer.id);
-    if (pay > 0) await recordPayment(tx, { saleId: sale.id, amount: pay, method: method(fd), authorId: viewer.id, at });
+    if (pay > 0) await recordPayment(tx, { saleId: sale.id, amount: pay, method: method(fd), authorId: viewer.id, at, dueDay });
+    else if (dueDay) await setDueDay(tx, { saleId: sale.id, day: dueDay, authorId: viewer.id });
     // No money yet: a deal that was marked won before the order existed goes back to «Принимают решение».
     else if (leadId) await syncLead(tx, sale.id, viewer.id);
     return { saleId: sale.id, leadId };
@@ -209,11 +213,25 @@ export const updateOrder = formAction(async (fd) => {
 export const addPayment = formAction(async (fd) => {
   const viewer = await requireRole("ADMIN", "BRANCH_MANAGER", "SALES");
   const leadId = await prisma.$transaction((tx) =>
-    recordPayment(tx, { saleId: req(fd, "saleId", "Заказ"), amount: int(fd, "payAmount", { min: 1, label: "Сумма" }), method: method(fd), note: opt(fd, "payNote"), authorId: viewer.id, at: paidOn(fd, viewer) }),
+    recordPayment(tx, { saleId: req(fd, "saleId", "Заказ"), amount: int(fd, "payAmount", { min: 1, label: "Сумма" }), method: method(fd), note: opt(fd, "payNote"), authorId: viewer.id, at: paidOn(fd, viewer), dueDay: opt(fd, "dueDay") }),
   );
   if (leadId) emit({ kind: "lead", leadId });
   refresh();
   return { message: "Оплата принята" };
+});
+
+/** «Доплатит до»: sets the day the client promised to pay the rest, or moves it (a move needs a reason). */
+export const moveDueDay = formAction(async (fd) => {
+  const viewer = await requireRole("ADMIN", "BRANCH_MANAGER", "SALES");
+  const saleId = req(fd, "saleId", "Заказ");
+  const sale = await prisma.sale.findUnique({ where: { id: saleId }, select: { managerId: true, branch: true } });
+  if (!sale) throw new UserError("Заказ не найден");
+  if (viewer.role === "SALES" && sale.managerId !== viewer.id) throw new AccessError("Это не ваш заказ");
+  if (viewer.role === "BRANCH_MANAGER" && !(sale.branch && canSellFor(viewer, sale.branch))) throw new AccessError("Это не ваш филиал");
+  const leadId = await prisma.$transaction((tx) => setDueDay(tx, { saleId, day: date(fd, "dueDay", "День доплаты"), reason: opt(fd, "reason"), authorId: viewer.id }));
+  if (leadId) emit({ kind: "lead", leadId });
+  refresh();
+  return { message: "День доплаты сохранён" };
 });
 
 /**

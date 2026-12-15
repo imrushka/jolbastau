@@ -10,7 +10,8 @@ import { logChange, syncGroup, unplacedMinutes } from "@/lib/lms/course";
 import { courseHours, planMinutes, plannedSlot, planProblems, THEORY_COURSE_MIN, type PlannedLesson } from "@/lib/lms/schedule";
 import { conflictMessage, conflictsBySlot, findConflicts, getBalance, type Db } from "@/lib/lms/queries";
 import { syncOverbookedTasks } from "@/lib/lms/tasks";
-import { fmtDate, fmtHours, fmtRange, minutesBetween, SLOT_MIN } from "@/lib/lms/time";
+import { orderState } from "@/lib/lms/pricing";
+import { fmtDate, fmtHours, fmtMoney, fmtRange, minutesBetween, SLOT_MIN, todayLocal } from "@/lib/lms/time";
 import { date, formAction, int, opt, req, str, time, UserError } from "./util";
 
 async function loadRoomTeacher(fd: FormData, branchId: string) {
@@ -281,7 +282,16 @@ export const addStudentToGroup = formAction(async (fd) => {
     const moved = current ? ` Переведён(а) из «${current.group.name}».` : "";
     const ahead = future.reduce((n, l) => n + minutesBetween(l.startsAt, l.endsAt), 0);
     const short = ahead > available ? ` Внимание: оплачено ${fmtHours(available)}, а в группе впереди ${fmtHours(ahead)}.` : "";
-    return `${group.name}: записан(а) ${student.name}.${moved}${short}`;
+    // A seat is taken with a debt still open: nothing is blocked, but the promised day has to fit the start of the group.
+    const startDay = todayLocal(group.firstLessonAt);
+    const owing = (await tx.sale.findMany({ where: { studentId, cancelledAt: null, theoryFormat: "OFFLINE" }, select: { amount: true, cancelledAt: true, dueDay: true, payments: { select: { amount: true, cancelledAt: true } } } }))
+      .map((s) => ({ due: orderState(s).due, dueDay: s.dueDay })).filter((s) => s.due > 0);
+    const debt = owing.reduce((n, s) => n + s.due, 0);
+    const late = owing.some((s) => !s.dueDay || s.dueDay > startDay);
+    const owes = debt > 0
+      ? ` Долг ${fmtMoney(debt)}: ${startDay <= todayLocal() ? "группа уже идёт — договоритесь об оплате" : late ? `доплата нужна до начала группы (${fmtDate(group.firstLessonAt)}) — перенесите день доплаты в заказе` : `обещал доплатить до начала группы (${fmtDate(group.firstLessonAt)})`}.`
+      : "";
+    return `${group.name}: записан(а) ${student.name}.${moved}${short}${owes}`;
   });
   refresh();
   return { message: result };

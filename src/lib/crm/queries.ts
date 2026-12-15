@@ -3,7 +3,9 @@ import { prisma } from "@/lib/prisma";
 import type { BoardDTO, ChatRowDTO, LeadCardDTO, LeadFullDTO, MessageDTO, MsgStatus, TaskRowDTO } from "./dto";
 import { normalizePhone } from "./phone";
 import { getSettings } from "./settings";
+import { dueLabel, dueState } from "@/lib/lms/due";
 import { certState, contentsText, orderState } from "@/lib/lms/pricing";
+import { todayLocal } from "@/lib/lms/time";
 import { leadTrials } from "@/lib/lms/trials";
 
 export const PAGE_LEADS = 30;
@@ -154,10 +156,13 @@ export async function getLead(id: string): Promise<LeadFullDTO | null> {
   const sale = sales.find((s) => !s.cancelledAt) ?? sales[0] ?? null;
   const state = sale ? orderState(sale) : null;
   const cert = sale && state ? certState(sale, state.status, sale.branch?.certDays ?? 75) : null;
+  const debt = sale && state && state.status !== "CANCELLED" ? { due: state.due, dueDay: sale.dueDay } : { due: 0, dueDay: null };
+  const today = todayLocal();
   return {
     order: sale && state && cert ? {
       id: sale.id, packageName: sale.packageName, contents: contentsText(sale), amount: sale.amount, paid: state.paid, due: state.status === "CANCELLED" ? 0 : state.due,
-      status: state.status, discountPct: sale.discountPct, cert: { status: cert.status, daysLeft: cert.daysLeft },
+      status: state.status, discountPct: sale.discountPct,
+      dueText: state.paid > 0 || sale.dueDay ? dueLabel(debt, today) : "", dueUrgent: ["OVERDUE", "TODAY"].includes(dueState(debt, today).state), cert: { status: cert.status, daysLeft: cert.daysLeft },
     } : null,
     lead: {
       id: lead.id, number: lead.number, name: lead.name, budget: lead.budget, tags: lead.tags, stageId: lead.stageId,

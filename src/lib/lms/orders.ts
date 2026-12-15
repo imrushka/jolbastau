@@ -3,9 +3,10 @@ import type { Prisma } from "@/generated/prisma/client";
 import type { PaymentMethod } from "@/generated/prisma/enums";
 import { lockContact, logEvent, moveLead, startNewDeal } from "@/lib/crm/leads";
 import { normalizePhone } from "@/lib/crm/phone";
+import { dayText, dueDayError, type DueCap } from "./due";
 import { UserError } from "./errors";
 import { MIN_PAYMENT, orderState, parsePrices, type PriceData } from "./pricing";
-import { fmtDate, fmtMoney } from "./time";
+import { fmtDate, fmtMoney, parseLocal, todayLocal } from "./time";
 
 type Tx = Prisma.TransactionClient;
 type Db = Tx | typeof import("@/lib/prisma").prisma;
@@ -15,6 +16,63 @@ const DECIDING_STAGE = "stage_deciding";
 const CANCEL_REASON = "reason_prepay_cancel";
 const LAUNCH_TASK = "Запустить сертификат на avtomektep.kz";
 const DOWNLOAD_TASK = "Скачать сертификат с avtomektep.kz";
+/** The manager's reminder on the day the client promised to pay the rest. */
+export const PAY_TASK = "Получить доплату";
+/** Asked by the worker when a debtor's group is about to start or already runs. */
+export const GROUP_DEBT_TASK = "Долг перед началом группы";
+const EVERY_DAY = [1, 2, 3, 4, 5, 6, 7];
+
+/** The start of the client's group: an offline course has to be paid by then (while that day is still ahead). */
+export async function dueCap(tx: Tx, sale: { studentId: string; theoryFormat: string }): Promise<DueCap | null> {
+  if (sale.theoryFormat !== "OFFLINE") return null;
+  const m = await tx.groupMembership.findFirst({ where: { studentId: sale.studentId, leftAt: null }, orderBy: { group: { firstLessonAt: "desc" } }, select: { group: { select: { name: true, firstLessonAt: true } } } });
+  return m ? { day: todayLocal(m.group.firstLessonAt), group: m.group.name } : null;
+}
+
+/**
+ * Writes the day the client promised to pay the rest. A first day is just noted; a changed one is a move:
+ * it is counted and, when nothing was paid along with it, has to be explained.
+ */
+async function writeDue(tx: Tx, sale: { id: string; leadId: string | null; studentId: string; theoryFormat: string; dueDay: string | null; branch: { workDays: number[] } | null }, day: string | null, o: { authorId: string; reason?: string | null; withPayment?: boolean }): Promise<void> {
+  const today = todayLocal();
+  // The same day again is fine while it still stands; a day that has passed must be agreed anew.
+  if (day === sale.dueDay && day && day >= today) return;
+  const wrong = dueDayError({ day, today, workDays: sale.branch?.workDays ?? EVERY_DAY, cap: await dueCap(tx, sale) });
+  if (wrong) throw new UserError(wrong);
+  const moved = !!sale.dueDay && sale.dueDay !== day;
+  if (moved && !o.withPayment && !o.reason) throw new UserError("Напишите, почему день доплаты переносится — например: «зарплата задержалась»");
+  await tx.sale.update({ where: { id: sale.id }, data: { dueDay: day, ...(moved ? { dueMoves: { increment: 1 } } : {}) } });
+  if (sale.leadId) {
+    const text = moved ? `День доплаты перенесён: ${dayText(sale.dueDay!)} → ${dayText(day!)}${o.reason ? `. Причина: ${o.reason}` : ""}` : `Клиент обещал доплатить до ${dayText(day!)}`;
+    await logEvent(tx, sale.leadId, "FIELD", text, o.authorId);
+  }
+}
+
+/** Sets or moves the promised day of an order that still has a debt. */
+export async function setDueDay(tx: Tx, o: { saleId: string; day: string | null; reason?: string | null; authorId: string }): Promise<string | null> {
+  await lockSale(tx, o.saleId);
+  const sale = await tx.sale.findUnique({ where: { id: o.saleId }, include: { payments: true, branch: { select: { workDays: true } } } });
+  if (!sale) throw new UserError("Заказ не найден");
+  if (sale.cancelledAt) throw new UserError("Заказ отменён");
+  if (orderState(sale).due === 0) throw new UserError("Заказ оплачен полностью — доплачивать нечего");
+  if (o.day && o.day === sale.dueDay) throw new UserError("День доплаты тот же — выберите другой");
+  await writeDue(tx, sale, o.day, { authorId: o.authorId, reason: o.reason });
+  return syncLead(tx, sale.id, o.authorId);
+}
+
+/** Keeps the «Получить доплату» task of a deal in step with the debt and its promised day. */
+async function syncDueTask(tx: Tx, o: { leadId: string; assigneeId: string | null; due: number; dueDay: string | null }): Promise<void> {
+  const open = await tx.leadTask.findFirst({ where: { leadId: o.leadId, doneAt: null, text: { startsWith: PAY_TASK } } });
+  if (o.due <= 0) {
+    await tx.leadTask.updateMany({ where: { leadId: o.leadId, doneAt: null, OR: [{ text: { startsWith: PAY_TASK } }, { text: { startsWith: GROUP_DEBT_TASK } }] }, data: { doneAt: new Date(), result: "Оплачено полностью" } });
+    return;
+  }
+  if (!o.dueDay) return;
+  const text = `${PAY_TASK} ${fmtMoney(o.due)} — клиент обещал до ${dayText(o.dueDay)}`;
+  const dueAt = parseLocal(o.dueDay, "10:00");
+  if (!open) await tx.leadTask.create({ data: { leadId: o.leadId, text, dueAt, assigneeId: o.assigneeId } });
+  else if (open.text !== text || open.dueAt.getTime() !== dueAt.getTime()) await tx.leadTask.update({ where: { id: open.id }, data: { text, dueAt } });
+}
 
 /** One writer per order at a time: two managers taking the same payment at once cannot both succeed. */
 export function lockSale(tx: Tx, saleId: string) {
@@ -96,9 +154,13 @@ export async function resolveLead(tx: Tx, o: { studentId: string; leadId?: strin
 /** Puts the deal where the money says: part paid → «Предоплата», paid in full → won, nothing paid → back to deciding. */
 export async function syncLead(tx: Tx, saleId: string, authorId: string | null): Promise<string | null> {
   const sale = await tx.sale.findUnique({ where: { id: saleId }, include: { payments: true, lead: { include: { stage: true } } } });
-  if (!sale?.lead || sale.cancelledAt) return sale?.leadId ?? null;
+  if (!sale) return null;
+  const { status, due } = orderState(sale);
+  // Nothing left to pay: the promised day has done its job.
+  if (sale.dueDay && !sale.cancelledAt && due === 0) await tx.sale.update({ where: { id: sale.id }, data: { dueDay: null } });
+  if (!sale.lead || sale.cancelledAt) return sale.leadId ?? null;
   const lead = sale.lead;
-  const { status } = orderState(sale);
+  await syncDueTask(tx, { leadId: lead.id, assigneeId: lead.responsibleId ?? authorId, due, dueDay: due === 0 ? null : sale.dueDay });
   if (lead.budget !== sale.amount) await tx.lead.update({ where: { id: lead.id }, data: { budget: sale.amount } });
 
   let target: string | null = null;
@@ -124,9 +186,9 @@ export async function syncLead(tx: Tx, saleId: string, authorId: string | null):
   return lead.id;
 }
 
-export async function recordPayment(tx: Tx, o: { saleId: string; amount: number; method: PaymentMethod; note?: string | null; authorId: string; /** When the money was really paid, for payments entered afterwards. */ at?: Date | null }) {
+export async function recordPayment(tx: Tx, o: { saleId: string; amount: number; method: PaymentMethod; note?: string | null; authorId: string; /** When the money was really paid, for payments entered afterwards. */ at?: Date | null; /** When a debt remains: the day the client promised to pay the rest. */ dueDay?: string | null }) {
   await lockSale(tx, o.saleId);
-  const sale = await tx.sale.findUnique({ where: { id: o.saleId }, include: { payments: true } });
+  const sale = await tx.sale.findUnique({ where: { id: o.saleId }, include: { payments: true, branch: { select: { workDays: true } } } });
   if (!sale) throw new UserError("Заказ не найден");
   if (sale.cancelledAt) throw new UserError("Заказ отменён — оплату принять нельзя");
   const { due } = orderState(sale);
@@ -134,8 +196,10 @@ export async function recordPayment(tx: Tx, o: { saleId: string; amount: number;
   if (o.amount > due) throw new UserError(`Сумма больше остатка: осталось оплатить ${fmtMoney(due)}`);
   if (o.amount < Math.min(MIN_PAYMENT, due)) throw new UserError(`Минимальная оплата — ${fmtMoney(Math.min(MIN_PAYMENT, due))}`);
   await tx.payment.create({ data: { saleId: sale.id, amount: o.amount, method: o.method, note: o.note ?? null, authorId: o.authorId, ...(o.at ? { createdAt: o.at } : {}) } });
+  const left = due - o.amount;
+  // A part payment always leaves an agreed day behind it: the manager asks the client when the rest will come.
+  if (left > 0) await writeDue(tx, sale, o.dueDay ?? sale.dueDay, { authorId: o.authorId, withPayment: true });
   if (sale.leadId) {
-    const left = due - o.amount;
     const when = o.at ? ` (оплачено ${fmtDate(o.at)}, внесено в систему позже)` : "";
     await logEvent(tx, sale.leadId, "FIELD", (left > 0 ? `Принята предоплата ${fmtMoney(o.amount)}, осталось ${fmtMoney(left)}` : `Принята оплата ${fmtMoney(o.amount)} — заказ оплачен полностью`) + when, o.authorId);
   }
@@ -178,7 +242,7 @@ export async function cancelOrder(tx: Tx, o: { saleId: string; refund: number; r
     }
   }
   if (!sale.leadId) return null;
-  await tx.leadTask.updateMany({ where: { leadId: sale.leadId, doneAt: null, OR: [{ text: { startsWith: LAUNCH_TASK } }, { text: { startsWith: DOWNLOAD_TASK } }] }, data: { doneAt: now, result: "Заказ отменён" } });
+  await tx.leadTask.updateMany({ where: { leadId: sale.leadId, doneAt: null, OR: [{ text: { startsWith: LAUNCH_TASK } }, { text: { startsWith: DOWNLOAD_TASK } }, { text: { startsWith: PAY_TASK } }, { text: { startsWith: GROUP_DEBT_TASK } }] }, data: { doneAt: now, result: "Заказ отменён" } });
   await logEvent(tx, sale.leadId, "FIELD", `Заказ отменён: ${o.reason}. Внесено ${fmtMoney(paid)}, возвращено ${fmtMoney(o.refund)}`, o.authorId);
   const lead = await tx.lead.findUnique({ where: { id: sale.leadId }, include: { stage: true } });
   const lost = await tx.leadStage.findFirst({ where: { kind: "LOST" } });

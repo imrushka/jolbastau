@@ -538,6 +538,13 @@ model Sale {
   certLaunchedAt  DateTime?
   certReceivedAt  DateTime?
 
+  /// «Доплатит до»: the day (YYYY-MM-DD, Almaty) the client promised to pay the rest. Asked whenever a debt remains.
+  dueDay   String?
+  /// How many times that day was moved.
+  dueMoves Int     @default(0)
+  /// The responsible manager got a task about this debt because the client's group is about to start (or already runs).
+  groupDebtAskedAt DateTime?
+
   cancelledAt  DateTime?
   cancelReason String?
 
