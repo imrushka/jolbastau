@@ -45,7 +45,7 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
   // Editing: an order with money on it keeps its price version; an unpaid one follows the branch's current prices.
   let branches = editable && sale.branch ? (await sellableBranches(viewer)).filter((b) => b.id === sale.branchId) : [];
   if (editable && sale.branch && state.paid > 0 && sale.priceList) {
-    branches = [{ id: sale.branch.id, name: sale.branch.name, online: sale.branch.online, maxDiscountPct: sale.branch.maxDiscountPct, prices: parsePrices(sale.priceList.data), since: fmtDate(sale.priceList.createdAt) }];
+    branches = [{ id: sale.branch.id, name: sale.branch.name, online: sale.branch.online, autodrom: sale.branch.autodrom, maxDiscountPct: sale.branch.maxDiscountPct, prices: parsePrices(sale.priceList.data), since: fmtDate(sale.priceList.createdAt) }];
   }
 
   return (

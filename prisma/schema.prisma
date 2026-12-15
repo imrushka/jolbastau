@@ -181,6 +181,9 @@ model Branch {
 
   /// Online branch: students, sales and a price list, but no rooms, groups or schedule.
   online         Boolean @default(false)
+  /// The autodrom: sells driving only (hours and driving packages), never theory. For now it is like an
+  /// online branch — orders and a price list, no rooms, groups or schedule; lessons stay in the schools' schedule.
+  autodrom       Boolean @default(false)
   /// Highest discount a manager may give on an order, in percent.
   maxDiscountPct Int     @default(20)
   /// Days from launching the certificate at avtomektep.kz until it can be downloaded.

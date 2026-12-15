@@ -57,7 +57,7 @@ export default async function StudentPage({ params }: PageProps<"/dashboard/stud
           orderBy: { name: "asc" },
         }),
         prisma.teacher.findMany({ where: { active: true, canDriving: true }, orderBy: { name: "asc" } }),
-        prisma.branch.findMany({ where: { online: false, ...(branchFilter(viewer).branchId ? { id: viewer.branchId! } : {}) }, orderBy: { name: "asc" } }),
+        prisma.branch.findMany({ where: { online: false, autodrom: false, ...(branchFilter(viewer).branchId ? { id: viewer.branchId! } : {}) }, orderBy: { name: "asc" } }),
       ])
     : [[], [], []];
 

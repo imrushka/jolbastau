@@ -26,21 +26,40 @@ export interface PriceData {
   packages: PricePackage[];
 }
 
+export type BranchKind = "school" | "online" | "autodrom";
+export const branchKind = (b: { online: boolean; autodrom: boolean }): BranchKind => (b.autodrom ? "autodrom" : b.online ? "online" : "school");
+
+/** Driving-only packages: they are sold by the autodrom branch, not by the school. */
+export const AUTODROM_PACKAGES: PricePackage[] = [
+  { id: "auto-comfort", name: "Автодром Комфорт (5+1 ч)", price: 50000, theory: false, autodromHours: 6, pdd: false, med073: false },
+  { id: "auto-premium", name: "Автодром Премиум (8+2 ч)", price: 80000, theory: false, autodromHours: 10, pdd: false, med073: false },
+];
+
+/** A package that is driving and nothing else: hours without the theory course. */
+export const isDrivingPackage = (p: { theory: boolean; autodromHours: number }): boolean => !p.theory && p.autodromHours > 0;
+
+/**
+ * What a branch may sell, in the seller's words, or null when the order fits.
+ * The autodrom sells driving only; a school sells courses — driving without theory goes to the autodrom
+ * once there is one (`hasAutodrom`), also when a course student buys more hours later.
+ */
+export function branchRule(branch: { autodrom: boolean }, o: { theory: boolean; autodromHours: number; cityHours: number; ownCarHours: number }, hasAutodrom: boolean): string | null {
+  if (branch.autodrom) return o.theory ? "В «Автодроме» теория не продаётся — курс с теорией оформляется в филиале автошколы" : null;
+  if (hasAutodrom && !o.theory && o.autodromHours + o.cityHours + o.ownCarHours > 0) return "Вождение без теории оформляется в филиале «Автодром» — выберите его в поле «Филиал»";
+  return null;
+}
+
 /** Starting prices for a new branch, from the December 2026 posters. */
-export function defaultPrices(online: boolean): PriceData {
-  const autodrom: PricePackage[] = [
-    { id: "auto-comfort", name: "Автодром Комфорт (5+1 ч)", price: 50000, theory: false, autodromHours: 6, pdd: false, med073: false },
-    { id: "auto-premium", name: "Автодром Премиум (8+2 ч)", price: 80000, theory: false, autodromHours: 10, pdd: false, med073: false },
-  ];
+export function defaultPrices(kind: BranchKind): PriceData {
   const base = { theory: 35000, pdd: 13000, med073: 10000, autodromHour: 10000, cityHour: 13000, ownCarHour: 3000, todayDiscountPct: 10 };
-  return online
+  if (kind === "autodrom") return { ...base, theory: 0, packages: AUTODROM_PACKAGES.map((p) => ({ ...p })) };
+  return kind === "online"
     ? {
         ...base,
         packages: [
           { id: "start", name: "Онлайн Старт", price: 45000, theory: true, autodromHours: 0, pdd: true, med073: true },
           { id: "comfort", name: "Онлайн Комфорт", price: 89000, theory: true, autodromHours: 5, pdd: true, med073: true },
           { id: "premium", name: "Онлайн Премиум", price: 109000, theory: true, autodromHours: 7, pdd: true, med073: true },
-          ...autodrom,
         ],
       }
     : {
@@ -49,7 +68,6 @@ export function defaultPrices(online: boolean): PriceData {
           { id: "start", name: "Оффлайн Старт", price: 69000, theory: true, autodromHours: 3, pdd: false, med073: false },
           { id: "comfort", name: "Оффлайн Комфорт", price: 109000, theory: true, autodromHours: 5, pdd: true, med073: true },
           { id: "premium", name: "Оффлайн Премиум", price: 129000, theory: true, autodromHours: 7, pdd: true, med073: true },
-          ...autodrom,
         ],
       };
 }

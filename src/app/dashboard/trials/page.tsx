@@ -40,7 +40,7 @@ export default async function TrialsPage({ searchParams }: PageProps<"/dashboard
   const day = /^\d{4}-\d{2}-\d{2}$/.test(get("day")) ? get("day") : "";
 
   const [branches, teachers, students] = await Promise.all([
-    prisma.branch.findMany({ where: { online: false, ...(scope.branchId ? { id: scope.branchId } : {}) }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
+    prisma.branch.findMany({ where: { online: false, autodrom: false, ...(scope.branchId ? { id: scope.branchId } : {}) }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     prisma.teacher.findMany({ where: { lessons: { some: { type: "TRIAL" } } }, orderBy: { name: "asc" }, select: { id: true, name: true } }),
     prisma.student.findMany({ select: { id: true, name: true }, orderBy: { name: "asc" } }),
   ]);

@@ -28,6 +28,7 @@ export default async function BranchesPage() {
                 {b.name}
               </Link>
               {b.online && <span className="ml-2 rounded-full bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-700">онлайн</span>}
+              {b.autodrom && <span className="ml-2 rounded-full bg-amber-50 px-2 py-0.5 text-xs font-medium text-amber-800">только вождение</span>}
             </Td>
             <Td className="text-gray-600">{b.address}</Td>
             <Td className="text-gray-600">

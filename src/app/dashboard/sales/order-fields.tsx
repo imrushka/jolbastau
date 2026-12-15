@@ -1,11 +1,11 @@
 "use client";
 
 import { useState } from "react";
-import { MIN_PAYMENT, PAY_METHODS, priceOrder, type PriceData } from "@/lib/lms/pricing";
+import { branchRule, MIN_PAYMENT, PAY_METHODS, priceOrder, type PriceData } from "@/lib/lms/pricing";
 import { DateInput, Select } from "../_ui/controls";
 import { Field, inputCls, toOptions } from "../_ui/ui";
 
-export interface BranchPrices { id: string; name: string; online: boolean; maxDiscountPct: number; prices: PriceData; since: string }
+export interface BranchPrices { id: string; name: string; online: boolean; /** Sells driving only, no theory. */ autodrom: boolean; maxDiscountPct: number; prices: PriceData; since: string }
 
 export interface OrderInitial {
   packageId: string | null; theory: boolean; autodromHours: number; cityHours: number; ownCarHours: number; pdd: boolean; med073: boolean;
@@ -40,6 +40,13 @@ export function OrderFields({ branches, branchId, lockBranch = false, initial, w
   const pack = manual ? null : branch?.prices.packages.find((p) => p.id === o.packageId) ?? null;
   const price = branch ? priceOrder(branch.prices, { ...o, packageId: pack?.id ?? null }) : null;
   const drives = !!price && price.autodromHours + price.cityHours > 0;
+  // Driving without theory belongs to the autodrom branch, a course to a school: say so before the form is sent.
+  const autodrom = branches.find((b) => b.autodrom) ?? null;
+  const wrong = branch && price ? branchRule(branch, price, !!autodrom) : null;
+  const pickBranch = (id: string) => {
+    setBid(id);
+    set(branches.find((b) => b.id === id)?.autodrom ? { packageId: null, theory: false } : { packageId: null });
+  };
   const total = manual ? Math.max(0, Math.floor(Number(manualAmount) || 0)) : price?.total ?? 0;
   const rate = (text: string) => (manual ? undefined : text);
   // Switching to a hand-typed price keeps what the chosen package held, so nothing has to be ticked again.
@@ -60,8 +67,8 @@ export function OrderFields({ branches, branchId, lockBranch = false, initial, w
   return (
     <>
       {lockBranch ? <input type="hidden" name="branchId" value={bid} /> : (
-        <Field label="Филиал" hint={branch ? `Прайс от ${branch.since} · ${branch.online ? "онлайн-теория" : "очная теория"}` : "От филиала зависят цены и формат теории"}>
-          <Select name="branchId" value={bid} onChange={(v) => { setBid(v); set({ packageId: null }); }} required options={[{ value: "", label: "— выберите —" }, ...toOptions(branches)]} />
+        <Field label="Филиал" hint={branch ? `Прайс от ${branch.since} · ${branch.autodrom ? "только вождение, без теории" : branch.online ? "онлайн-теория" : "очная теория"}` : "От филиала зависят цены и формат теории"}>
+          <Select name="branchId" value={bid} onChange={pickBranch} required options={[{ value: "", label: "— выберите —" }, ...toOptions(branches)]} />
         </Field>
       )}
 
@@ -86,7 +93,7 @@ export function OrderFields({ branches, branchId, lockBranch = false, initial, w
             <legend className="mb-1.5 text-sm font-medium text-gray-700">Пакет</legend>
             <input type="hidden" name="packageId" value={pack?.id ?? ""} />
             <div className="grid gap-2 sm:grid-cols-2">
-              {[null, ...branch.prices.packages].map((p) => {
+              {[null, ...branch.prices.packages.filter((p) => !(branch.autodrom && p.theory))].map((p) => {
                 const on = (p?.id ?? null) === (pack?.id ?? null);
                 return (
                   <button
@@ -108,7 +115,7 @@ export function OrderFields({ branches, branchId, lockBranch = false, initial, w
           )}
 
           <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
-            {([["theory", branch.online ? "Теория онлайн" : "Теория очно", pack?.theory], ["pdd", "Доступ к тестам ПДД", pack?.pdd], ["med073", "Справка 073у", pack?.med073]] as const).map(([key, label, inPack]) => (
+            {([["theory", branch.online ? "Теория онлайн" : "Теория очно", pack?.theory], ["pdd", "Доступ к тестам ПДД", pack?.pdd], ["med073", "Справка 073у", pack?.med073]] as const).filter(([key]) => !(branch.autodrom && key === "theory")).map(([key, label, inPack]) => (
               <label key={key} className={`flex items-center gap-2 ${inPack ? "text-gray-400" : ""}`}>
                 <input type="checkbox" name={key} checked={!!inPack || o[key]} disabled={!!inPack} onChange={(e) => set({ [key]: e.target.checked })} className="h-4 w-4 accent-gray-900" />
                 {label}{inPack && " (в пакете)"}
@@ -123,6 +130,14 @@ export function OrderFields({ branches, branchId, lockBranch = false, initial, w
             <Field label="По городу, ч" hint={rate(`${money(branch.prices.cityHour)}/ч`)}>{hoursInput("cityHours")}</Field>
             <Field label="На своей машине, ч" hint={manual ? "без инструктора" : `без инструктора, ${money(branch.prices.ownCarHour)}/ч`}>{hoursInput("ownCarHours")}</Field>
           </div>
+          {wrong && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-amber-50 px-3 py-2.5 text-sm text-amber-900">
+              <span className="min-w-0 flex-1">{wrong}</span>
+              {!branch.autodrom && autodrom && !lockBranch && (
+                <button type="button" onClick={() => pickBranch(autodrom.id)} className="shrink-0 rounded-lg border border-amber-300 bg-white px-3 py-1 text-sm font-medium text-amber-900 hover:border-amber-500">Перейти в «{autodrom.name}»</button>
+              )}
+            </div>
+          )}
           {drives && (
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Коробка">

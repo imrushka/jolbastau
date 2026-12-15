@@ -22,10 +22,22 @@ export function BranchFields({ b, admin = false }: { b?: { name: string; address
       </div>
       <WeekdayPicker name="workDays" label="Рабочие дни" selected={days} />
       {!b && (
-        <label className="flex items-start gap-2 text-sm">
-          <input type="checkbox" name="online" className="mt-0.5 h-4 w-4 accent-gray-900" />
-          <span><span className="font-medium">Онлайн-филиал</span><span className="block text-gray-500">Теория проходит онлайн: у филиала есть студенты, продажи и свой прайс, но нет аудиторий, групп и расписания. Потом это не меняется.</span></span>
-        </label>
+        <fieldset>
+          <legend className="mb-1.5 text-sm font-medium text-gray-700">Что это за филиал</legend>
+          <div className="flex flex-col gap-2">
+            {([
+              ["school", "Автошкола", "Курсы с очной теорией: аудитории, группы, расписание и свой прайс."],
+              ["online", "Онлайн", "Теория проходит онлайн: продажи и свой прайс, но нет аудиторий, групп и расписания."],
+              ["autodrom", "Автодром", "Только вождение, без теории: продажи и свой прайс на часы и пакеты вождения. Занятия остаются в общем расписании."],
+            ] as const).map(([value, title, text], i) => (
+              <label key={value} className="flex items-start gap-2 text-sm">
+                <input type="radio" name="kind" value={value} defaultChecked={i === 0} className="mt-0.5 h-4 w-4 accent-gray-900" />
+                <span><span className="font-medium">{title}</span><span className="block text-gray-500">{text}</span></span>
+              </label>
+            ))}
+          </div>
+          <p className="mt-1.5 text-xs text-gray-500">Потом это не меняется.</p>
+        </fieldset>
       )}
       {admin && (
         <div className="grid gap-4 sm:grid-cols-2">

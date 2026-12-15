@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { certState, defaultPrices, orderState, parsePrices, priceOrder, type OrderInput } from "./pricing";
+import { branchRule, certState, defaultPrices, isDrivingPackage, orderState, parsePrices, priceOrder, type OrderInput } from "./pricing";
 
-const off = defaultPrices(false);
-const on = defaultPrices(true);
+const off = defaultPrices("school");
+const on = defaultPrices("online");
+const drom = defaultPrices("autodrom");
 const none: OrderInput = { packageId: null, theory: false, autodromHours: 0, cityHours: 0, ownCarHours: 0, pdd: false, med073: false, discountPct: 0 };
 
 test("a package costs its poster price and brings its contents", () => {
@@ -11,7 +12,7 @@ test("a package costs its poster price and brings its contents", () => {
   assert.equal(r.total, 109000);
   assert.deepEqual([r.theory, r.autodromHours, r.pdd, r.med073], [true, 5, true, true]);
   assert.equal(priceOrder(on, { ...none, packageId: "start" }).total, 45000);
-  assert.equal(priceOrder(off, { ...none, packageId: "auto-premium" }).autodromHours, 10);
+  assert.equal(priceOrder(drom, { ...none, packageId: "auto-premium" }).autodromHours, 10);
 });
 
 test("extras on top of a package are added at the separate prices", () => {
@@ -32,9 +33,30 @@ test("a custom set is the sum of its parts; city hours cost more than autodrom",
   assert.equal(r.packageName, null);
 });
 
-test("an autodrom package with theory on top", () => {
-  const r = priceOrder(off, { ...none, packageId: "auto-comfort", theory: true });
-  assert.equal(r.total, 50000 + 35000);
+test("driving-only packages live in the autodrom's prices, courses in the schools'", () => {
+  assert.deepEqual(drom.packages.map((p) => p.id), ["auto-comfort", "auto-premium"]);
+  assert.ok(drom.packages.every(isDrivingPackage));
+  assert.equal(drom.theory, 0);
+  assert.ok(![...off.packages, ...on.packages].some(isDrivingPackage));
+  assert.equal(priceOrder(drom, { ...none, packageId: "auto-comfort", autodromHours: 8 }).total, 50000 + 2 * 10000);
+  // The online «Старт» has no hours at all: it is a course, not a driving package.
+  assert.equal(isDrivingPackage(on.packages[0]), false);
+});
+
+test("the autodrom sells driving only; a school sells driving only together with theory", () => {
+  const hours = { theory: false, autodromHours: 1, cityHours: 0, ownCarHours: 0 };
+  const course = { theory: true, autodromHours: 5, cityHours: 0, ownCarHours: 0 };
+  const school = { autodrom: false }, autodrom = { autodrom: true };
+  assert.equal(branchRule(autodrom, hours, true), null);
+  assert.match(branchRule(autodrom, course, true)!, /теория не продаётся/);
+  assert.equal(branchRule(school, course, true), null);
+  assert.match(branchRule(school, hours, true)!, /Автодром/);
+  assert.match(branchRule(school, { ...hours, autodromHours: 0, cityHours: 10 }, true)!, /Автодром/);
+  assert.match(branchRule(school, { ...hours, autodromHours: 0, ownCarHours: 2 }, true)!, /Автодром/);
+  // Tests access or the medical certificate on their own stay with the branch that sold them.
+  assert.equal(branchRule(school, { theory: false, autodromHours: 0, cityHours: 0, ownCarHours: 0 }, true), null);
+  // Without an autodrom branch a school sells hours as before.
+  assert.equal(branchRule(school, hours, false), null);
 });
 
 test("discount is a whole-tenge percentage of the list price", () => {

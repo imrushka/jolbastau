@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { refresh } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
-import { assertBranch, requireRole } from "@/lib/lms/access";
+import { assertBranch, isShared, requireRole } from "@/lib/lms/access";
 import { scheduleTx } from "@/lib/lms/booking";
 import { syncOverbookedTasks } from "@/lib/lms/tasks";
 import { assertTrialsCovered } from "@/lib/lms/trials";
@@ -39,10 +39,11 @@ function saleSettings(fd: FormData) {
 
 export const createBranch = formAction(async (fd) => {
   const viewer = await requireRole("ADMIN");
-  const online = bool(fd, "online");
+  const kind = (["school", "online", "autodrom"] as const).find((k) => k === str(fd, "kind")) ?? "school";
+  if (kind === "autodrom" && (await prisma.branch.count({ where: { autodrom: true } }))) throw new UserError("Филиал «Автодром» уже есть — второй не нужен");
   // A new branch starts with the current poster prices; the administrator edits them on the branch page.
   const b = await prisma.branch.create({
-    data: { ...branchData(fd), ...saleSettings(fd), online, priceLists: { create: { data: defaultPrices(online) as object, note: "Стартовый прайс", authorId: viewer.id } } },
+    data: { ...branchData(fd), ...saleSettings(fd), online: kind === "online", autodrom: kind === "autodrom", priceLists: { create: { data: defaultPrices(kind) as object, note: "Стартовый прайс", authorId: viewer.id } } },
   });
   redirect(`/dashboard/branches/${b.id}`);
 });
@@ -78,7 +79,7 @@ export const createRoom = formAction(async (fd) => {
   const viewer = await requireRole("ADMIN", "BRANCH_MANAGER");
   const branchId = req(fd, "branchId", "Филиал");
   assertBranch(viewer, branchId);
-  if ((await prisma.branch.findUniqueOrThrow({ where: { id: branchId } })).online) throw new UserError("У онлайн-филиала нет аудиторий");
+  if (isShared(await prisma.branch.findUniqueOrThrow({ where: { id: branchId } }))) throw new UserError("У этого филиала нет аудиторий");
   await prisma.$transaction(async (tx) => {
     const room = await tx.room.create({ data: { branchId, name: req(fd, "name", "Название"), capacity: int(fd, "capacity", { min: 1, label: "Вместимость" }) } });
     if (bool(fd, "trial")) await saveTrialOrder(tx, branchId, [...(await trialOrder(tx, branchId)), room.id]);

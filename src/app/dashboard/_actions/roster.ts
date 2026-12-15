@@ -2,7 +2,7 @@
 
 import { refresh } from "next/cache";
 import { prisma } from "@/lib/prisma";
-import { assertBranch, requireRole } from "@/lib/lms/access";
+import { assertBranch, isShared, requireRole } from "@/lib/lms/access";
 import { scheduleTx } from "@/lib/lms/booking";
 import { logChange } from "@/lib/lms/course";
 import type { Db } from "@/lib/lms/queries";
@@ -32,7 +32,7 @@ export const addTeacherToBranch = formAction(async (fd) => {
   assertBranch(viewer, branchId);
   const teacher = await prisma.teacher.findUniqueOrThrow({ where: { id: req(fd, "teacherId", "Преподаватель") } });
   if (!teacher.active) throw new UserError(`${teacher.name} отмечен(а) как «не работает»`);
-  if ((await prisma.branch.findUniqueOrThrow({ where: { id: branchId } })).online) throw new UserError("У онлайн-филиала нет графика");
+  if (isShared(await prisma.branch.findUniqueOrThrow({ where: { id: branchId } }))) throw new UserError("У этого филиала нет графика");
   await prisma.$transaction(async (tx) => {
     if (await join(tx, teacher.id, branchId)) await logChange(tx, { branchId, authorId: viewer.id, summary: `График: ${teacher.name} добавлен(а) в филиал` });
   });
@@ -92,7 +92,7 @@ export const addAvailability = formAction(async (fd) => {
   if (!weekdays.length) throw new UserError("Выберите дни");
 
   const [branch, teacher] = await Promise.all([prisma.branch.findUniqueOrThrow({ where: { id: branchId } }), prisma.teacher.findUniqueOrThrow({ where: { id: teacherId } })]);
-  if (branch.online) throw new UserError("У онлайн-филиала нет графика");
+  if (isShared(branch)) throw new UserError("У этого филиала нет графика");
   if (s < timeToMinutes(branch.opensAt) || e > timeToMinutes(branch.closesAt)) throw new UserError(`Филиал работает ${branch.opensAt}–${branch.closesAt}`);
   const closed = weekdays.filter((d) => !branch.workDays.includes(d));
   if (closed.length) throw new UserError(`Филиал не работает: ${closed.map((d) => WEEKDAY_SHORT[d - 1]).join(", ")}`);

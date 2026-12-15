@@ -97,16 +97,29 @@ export function assertBranch(viewer: Viewer, branchId: string) {
 }
 
 /**
- * Who may sell for a branch. An online branch has no manager of its own, so every branch
- * manager sells for it next to their own branch; admin and sales managers sell for any.
+ * A branch that only holds orders and a price list — online theory or the autodrom. It has no rooms,
+ * groups or schedule and no manager of its own, so every branch manager sells for it.
  */
-export function canSellFor(viewer: Viewer, branch: { id: string; online: boolean }): boolean {
-  return viewer.role !== "BRANCH_MANAGER" || branch.online || viewer.branchId === branch.id;
+export const isShared = (b: { online: boolean; autodrom: boolean }): boolean => b.online || b.autodrom;
+/** Prisma `where` for branches with premises: rooms, groups and a schedule. */
+export const WITH_PREMISES = { online: false, autodrom: false } as const;
+
+/**
+ * Who may sell for a branch. A shared branch (online, autodrom) has no manager of its own, so every
+ * branch manager sells for it next to their own branch; admin and sales managers sell for any.
+ */
+export function canSellFor(viewer: Viewer, branch: { id: string; online: boolean; autodrom: boolean }): boolean {
+  return viewer.role !== "BRANCH_MANAGER" || isShared(branch) || viewer.branchId === branch.id;
 }
 
-/** Prisma `where` for orders a branch manager answers for: their branch and the online ones. Everything for the rest. */
-export function saleScope(viewer: Viewer): { OR?: ({ branchId: string } | { branch: { online: boolean } })[] } {
-  return viewer.role === "BRANCH_MANAGER" && viewer.branchId ? { OR: [{ branchId: viewer.branchId }, { branch: { online: true } }] } : {};
+/** Prisma `where` for branches a viewer sells in: a branch manager's own and the shared ones; all for the rest. */
+export function sellBranchScope(viewer: Viewer): { OR?: ({ id: string } | { online: boolean } | { autodrom: boolean })[] } {
+  return viewer.role === "BRANCH_MANAGER" && viewer.branchId ? { OR: [{ id: viewer.branchId }, { online: true }, { autodrom: true }] } : {};
+}
+
+/** Prisma `where` for orders a branch manager answers for: their branch and the shared ones. Everything for the rest. */
+export function saleScope(viewer: Viewer): { OR?: ({ branchId: string } | { branch: { online: boolean } } | { branch: { autodrom: boolean } })[] } {
+  return viewer.role === "BRANCH_MANAGER" && viewer.branchId ? { OR: [{ branchId: viewer.branchId }, { branch: { online: true } }, { branch: { autodrom: true } }] } : {};
 }
 
 /** Prisma `where` fragment limiting data to the viewer's branch (none for everyone else). */

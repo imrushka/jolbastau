@@ -6,7 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { AccessError, canSellFor, requireRole, type Viewer } from "@/lib/lms/access";
 import { emit } from "@/lib/crm/bus";
 import { cancelOrder, cancelPayment, currentPriceList, launchCert, lockSale, receiveCert, recordPayment, resolveLead, syncLead } from "@/lib/lms/orders";
-import { MIN_PAYMENT, orderState, parsePrices, priceOrder, type OrderInput, type PriceData } from "@/lib/lms/pricing";
+import { branchRule, isDrivingPackage, MIN_PAYMENT, orderState, parsePrices, priceOrder, type OrderInput, type PriceData } from "@/lib/lms/pricing";
 import { THEORY_COURSE_MIN } from "@/lib/lms/schedule";
 import { heldByPurchaseTx } from "@/lib/lms/trials";
 import { fmtDate, fmtMoney, parseLocal, todayLocal } from "@/lib/lms/time";
@@ -30,7 +30,7 @@ function orderInput(fd: FormData): OrderInput {
 }
 
 /** Prices the form with the given price version and turns it into Sale columns. */
-function orderData(fd: FormData, prices: PriceData, branch: { online: boolean; maxDiscountPct: number }) {
+function orderData(fd: FormData, prices: PriceData, branch: { online: boolean; autodrom: boolean; maxDiscountPct: number }, hasAutodrom: boolean) {
   const input = orderInput(fd);
   if (input.packageId && !prices.packages.some((p) => p.id === input.packageId)) throw new UserError("Такого пакета нет в прайсе этого филиала");
   if (input.discountPct > branch.maxDiscountPct) throw new UserError(`Скидка не может быть больше ${branch.maxDiscountPct}% — это предел филиала`);
@@ -38,6 +38,8 @@ function orderData(fd: FormData, prices: PriceData, branch: { online: boolean; m
   if (input.discountPct > 0 && !discountReason) throw new UserError("Укажите причину скидки");
   const price = priceOrder(prices, input);
   if (price.listPrice === 0) throw new UserError("Заказ пустой — выберите пакет или добавьте хотя бы одну позицию");
+  const wrong = branchRule(branch, price, hasAutodrom);
+  if (wrong) throw new UserError(wrong);
   const drives = price.autodromHours + price.cityHours > 0;
   return {
     packageId: price.packageName ? input.packageId : null,
@@ -68,12 +70,14 @@ const canBackfill = (v: Viewer) => v.role === "ADMIN" || v.role === "BRANCH_MANA
  * An order priced by hand: a purchase made on older prices that the system no longer has.
  * The contents are entered as they were sold, the total as it was agreed; no price version or discount applies.
  */
-function manualData(fd: FormData, branch: { online: boolean }) {
+function manualData(fd: FormData, branch: { online: boolean; autodrom: boolean }, hasAutodrom: boolean) {
   const theory = bool(fd, "theory"), pdd = bool(fd, "pdd"), med073 = bool(fd, "med073");
   const autodromHours = int(fd, "autodromHours", { label: "Часы автодрома" });
   const cityHours = int(fd, "cityHours", { label: "Часы по городу" });
   const ownCarHours = int(fd, "ownCarHours", { label: "Часы на своей машине" });
   if (!theory && !pdd && !med073 && autodromHours + cityHours + ownCarHours === 0) throw new UserError("Заказ пустой — отметьте, что купил клиент");
+  const wrong = branchRule(branch, { theory, autodromHours, cityHours, ownCarHours }, hasAutodrom);
+  if (wrong) throw new UserError(wrong);
   const amount = int(fd, "manualAmount", { min: 1, label: "Сумма заказа" });
   if (amount > 100_000_000) throw new UserError("«Сумма заказа»: слишком большое число");
   const note = opt(fd, "note");
@@ -111,9 +115,12 @@ function paidOn(fd: FormData, viewer: Viewer): Date | null {
   return parseLocal(day, "12:00");
 }
 
-function assertSells(viewer: Viewer, branch: { id: string; online: boolean }) {
+function assertSells(viewer: Viewer, branch: { id: string; online: boolean; autodrom: boolean }) {
   if (!canSellFor(viewer, branch)) throw new AccessError("Это не ваш филиал");
 }
+
+/** Is there an autodrom branch? Then driving without theory is its business, not a school's. */
+const autodromExists = async (db: { branch: { count: typeof prisma.branch.count } }) => (await db.branch.count({ where: { autodrom: true } })) > 0;
 
 async function pickBranch(viewer: Viewer, fd: FormData) {
   const branchId = opt(fd, "branchId") ?? (viewer.role === "BRANCH_MANAGER" ? viewer.branchId : null);
@@ -131,7 +138,8 @@ export const createOrder = formAction(async (fd) => {
   if (manual && !canBackfill(viewer)) throw new UserError("Заказ со своей ценой оформляет администратор или менеджер филиала");
   const list = manual ? null : await currentPriceList(prisma, branch.id);
   if (!manual && !list) throw new UserError(`У филиала «${branch.name}» ещё нет прайса — его заполняет администратор на странице филиала`);
-  const data = manual ? manualData(fd, branch) : orderData(fd, list!.data, branch);
+  const hasAutodrom = await autodromExists(prisma);
+  const data = manual ? manualData(fd, branch, hasAutodrom) : orderData(fd, list!.data, branch, hasAutodrom);
   const at = paidOn(fd, viewer);
   const pay = int(fd, "payAmount", { label: "Оплата сейчас" });
   if (pay > data.amount) throw new UserError(`Оплата больше суммы заказа (${fmtMoney(data.amount)})`);
@@ -183,7 +191,8 @@ export const updateOrder = formAction(async (fd) => {
     const locked = state.paid > 0 && sale.priceList ? { id: sale.priceList.id, data: parsePrices(sale.priceList.data) } : null;
     const list = manual ? null : locked ?? (await currentPriceList(tx, sale.branch.id));
     if (!manual && !list) throw new UserError("У филиала нет прайса");
-    const data = manual ? manualData(fd, sale.branch) : orderData(fd, list!.data, sale.branch);
+    const hasAutodrom = await autodromExists(tx);
+    const data = manual ? manualData(fd, sale.branch, hasAutodrom) : orderData(fd, list!.data, sale.branch, hasAutodrom);
     if (data.amount < state.paid) throw new UserError(`Клиент уже внёс ${fmtMoney(state.paid)} — это больше новой суммы. Отмените заказ с возвратом и оформите новый.`);
     await tx.sale.update({ where: { id }, data: { ...data, priceListId: list?.id ?? null } });
     if (sale.leadId && (data.amount !== sale.amount || manual !== sale.manualPrice)) {
@@ -297,6 +306,14 @@ export const savePriceList = formAction(async (fd) => {
     throw new UserError((e as Error).message);
   }
   if (data.todayDiscountPct > branch.maxDiscountPct) throw new UserError(`Скидка «сегодня» больше предела филиала (${branch.maxDiscountPct}%)`);
+  if (branch.autodrom) {
+    const withTheory = data.packages.find((p) => p.theory);
+    if (withTheory) throw new UserError(`«${withTheory.name}»: в «Автодроме» теория не продаётся — уберите её из пакета`);
+    data.theory = 0;
+  } else if (await autodromExists(prisma)) {
+    const driving = data.packages.find(isDrivingPackage);
+    if (driving) throw new UserError(`«${driving.name}»: пакет только с вождением продаёт филиал «Автодром» — добавьте его в прайс «Автодрома»`);
+  }
   const current = await currentPriceList(prisma, branch.id);
   if (current && JSON.stringify(parsePrices(current.data)) === JSON.stringify(data)) throw new UserError("Цены не изменились — новая версия не нужна");
   await prisma.priceList.create({ data: { branchId: branch.id, data: data as object, note: opt(fd, "note"), authorId: viewer.id } });

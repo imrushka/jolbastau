@@ -1,12 +1,12 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import { canManageBranch, requireSection } from "@/lib/lms/access";
+import { canManageBranch, isShared, requireSection } from "@/lib/lms/access";
 import { createRoom, deleteBranch, deleteRoom, setTrialRoom, updateBranch, updateRoom } from "../../_actions/branches";
 import { ActionForm, ConfirmButton, SubmitButton } from "../../_ui/form";
 import { Badge, Card, inputCls, LinkButton, PageHeader } from "../../_ui/ui";
 import { savePriceList } from "../../_actions/orders";
-import { defaultPrices, parsePrices, type PriceData } from "@/lib/lms/pricing";
+import { branchKind, defaultPrices, parsePrices, type PriceData } from "@/lib/lms/pricing";
 import { fmtDateTime, fmtMoney } from "@/lib/lms/time";
 import { BranchFields } from "../fields";
 import { PriceEditor } from "../price-editor";
@@ -29,13 +29,14 @@ export default async function BranchPage({ params }: PageProps<"/dashboard/branc
   const trialRooms = branch.rooms.filter((r) => r.trialPriority != null).sort((a, b) => a.trialPriority! - b.trialPriority!);
   const otherRooms = branch.rooms.filter((r) => r.trialPriority == null);
   const versions = branch.priceLists.map((v) => ({ ...v, prices: parsePrices(v.data) }));
+  const shared = isShared(branch);
 
   return (
     <>
       <PageHeader
         title={branch.name}
-        subtitle={branch.online ? `${branch.address} · онлайн-филиал` : branch.address}
-        actions={branch.online ? undefined : <LinkButton href={`/dashboard/schedule?branch=${branch.id}`} variant="secondary">Расписание филиала</LinkButton>}
+        subtitle={branch.autodrom ? `${branch.address} · автодром: только вождение` : branch.online ? `${branch.address} · онлайн-филиал` : branch.address}
+        actions={shared ? undefined : <LinkButton href={`/dashboard/schedule?branch=${branch.id}`} variant="secondary">Расписание филиала</LinkButton>}
       />
 
       <div className="grid gap-6 lg:grid-cols-2">
@@ -60,7 +61,17 @@ export default async function BranchPage({ params }: PageProps<"/dashboard/branc
           )}
         </Card>
 
-        {!branch.online && <div className="flex flex-col gap-6">
+        {branch.autodrom && (
+          <Card title="Как работает «Автодром»">
+            <ul className="flex list-disc flex-col gap-1.5 pl-5 text-sm text-gray-600">
+              <li>Здесь оформляется вождение без теории: пакеты и отдельные часы — для тех, кто уже с сертификатом, и для студентов курса, которые докупают часы.</li>
+              <li>Курс с теорией оформляется в филиале автошколы; часы, которые входят в курс, остаются в его заказе.</li>
+              <li>Продавать здесь могут все менеджеры. Своих аудиторий, групп и расписания у «Автодрома» пока нет — занятия ставятся в общее расписание.</li>
+              <li>В «Продажах» деньги «Автодрома» считаются отдельной строкой.</li>
+            </ul>
+          </Card>
+        )}
+        {!shared && <div className="flex flex-col gap-6">
           <Card title="Аудитории">
             <p className="mb-4 text-sm text-gray-500">
               Вместимость — сколько студентов помещается (преподаватель не считается). Изменения применяются сразу.
@@ -173,12 +184,12 @@ export default async function BranchPage({ params }: PageProps<"/dashboard/branc
           {viewer.role === "ADMIN" ? (
             <ActionForm action={savePriceList}>
               <input type="hidden" name="branchId" value={branch.id} />
-              <PriceEditor key={versions[0]?.id ?? "new"} initial={versions[0]?.prices ?? defaultPrices(branch.online)} maxDiscountPct={branch.maxDiscountPct} />
+              <PriceEditor key={versions[0]?.id ?? "new"} initial={versions[0]?.prices ?? defaultPrices(branchKind(branch))} maxDiscountPct={branch.maxDiscountPct} drivingOnly={branch.autodrom} />
               {!versions[0] && <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800">У филиала ещё нет прайса — продавать в нём нельзя. Ниже подставлены цены с последних плакатов: проверьте и сохраните.</p>}
               <div><SubmitButton>Сохранить как новую версию</SubmitButton></div>
               <p className="text-xs text-gray-500">Старые версии не меняются. Заказы, по которым уже принята оплата, остаются на своих ценах.</p>
             </ActionForm>
-          ) : versions[0] ? <PriceTable p={versions[0].prices} /> : <p className="text-sm text-gray-400">Прайс ещё не заполнен</p>}
+          ) : versions[0] ? <PriceTable p={versions[0].prices} drivingOnly={branch.autodrom} /> : <p className="text-sm text-gray-400">Прайс ещё не заполнен</p>}
         </Card>
 
         <Card title={`История прайса · версий: ${versions.length}`}>
@@ -191,7 +202,7 @@ export default async function BranchPage({ params }: PageProps<"/dashboard/branc
                     <span className="font-medium">{fmtDateTime(v.createdAt)}</span>{i === 0 && <Badge tone="green">действует</Badge>}
                     <span className="block text-xs text-gray-500">{v.author?.name ?? "—"}{v.note && ` · ${v.note}`} · заказов по этой версии: {v._count.sales}</span>
                   </summary>
-                  <div className="mt-2 border-t border-gray-100 pt-2"><PriceTable p={v.prices} /></div>
+                  <div className="mt-2 border-t border-gray-100 pt-2"><PriceTable p={v.prices} drivingOnly={branch.autodrom} /></div>
                 </details>
               </li>
             ))}
@@ -202,10 +213,10 @@ export default async function BranchPage({ params }: PageProps<"/dashboard/branc
   );
 }
 
-function PriceTable({ p }: { p: PriceData }) {
+function PriceTable({ p, drivingOnly = false }: { p: PriceData; drivingOnly?: boolean }) {
   const rows: [string, string][] = [
     ...p.packages.map((x): [string, string] => [`${x.name} (${[x.theory && "теория", x.autodromHours > 0 && `${x.autodromHours} ч`, x.pdd && "ПДД", x.med073 && "073у"].filter(Boolean).join(", ")})`, fmtMoney(x.price)]),
-    ["Теория отдельно", fmtMoney(p.theory)], ["Тесты ПДД", fmtMoney(p.pdd)], ["Справка 073у", fmtMoney(p.med073)],
+    ...(drivingOnly ? [] : [["Теория отдельно", fmtMoney(p.theory)] as [string, string]]), ["Тесты ПДД", fmtMoney(p.pdd)], ["Справка 073у", fmtMoney(p.med073)],
     ["Час автодрома", fmtMoney(p.autodromHour)], ["Час по городу", fmtMoney(p.cityHour)], ["Час на своей машине", fmtMoney(p.ownCarHour)],
     ["Скидка «сегодня»", `${p.todayDiscountPct}%`],
   ];

@@ -19,7 +19,7 @@ export default async function RosterPage({ searchParams }: PageProps<"/dashboard
   const canEdit = viewer.role === "ADMIN" || viewer.role === "BRANCH_MANAGER";
   const seeTeachers = canSee(viewer, "teachers");
 
-  const branches = await prisma.branch.findMany({ where: { online: false, ...(scope.branchId ? { id: scope.branchId } : {}) }, orderBy: { name: "asc" } });
+  const branches = await prisma.branch.findMany({ where: { online: false, autodrom: false, ...(scope.branchId ? { id: scope.branchId } : {}) }, orderBy: { name: "asc" } });
   const branch = branches.find((b) => b.id === sp.branch) ?? branches[0];
   if (!branch) {
     return (

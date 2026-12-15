@@ -76,7 +76,7 @@ export async function trialWeek(input: { branchId?: string | null; date?: string
   try {
     const viewer = await requireRole("ADMIN", "BRANCH_MANAGER", "SALES");
     const scope = branchFilter(viewer);
-    const branches = await prisma.branch.findMany({ where: { online: false, ...(scope.branchId ? { id: scope.branchId } : {}) }, orderBy: { name: "asc" } });
+    const branches = await prisma.branch.findMany({ where: { online: false, autodrom: false, ...(scope.branchId ? { id: scope.branchId } : {}) }, orderBy: { name: "asc" } });
     const branch = branches.find((b) => b.id === input.branchId) ?? branches[0];
     if (!branch) return { error: "Сначала создайте филиал с аудиториями" };
     const now = new Date();

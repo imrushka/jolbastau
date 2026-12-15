@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
-import { requireSection, saleScope } from "@/lib/lms/access";
+import { requireSection, saleScope, sellBranchScope } from "@/lib/lms/access";
 import { monthRange } from "@/lib/lms/payroll";
 import { CERT_LABEL, certState, contentsText, ORDER_STATUS_LABEL, orderState } from "@/lib/lms/pricing";
 import { addDays, fmtDate, fmtDateTime, fmtMoney, parseLocal, todayLocal } from "@/lib/lms/time";
@@ -161,40 +161,55 @@ export default async function SalesPage({ searchParams }: PageProps<"/dashboard/
     ? await prisma.user.findMany({ where: { OR: [{ role: { in: ["ADMIN", "BRANCH_MANAGER", "SALES"] } }, { sales: { some: salesScope } }] }, select: { id: true, name: true, email: true }, orderBy: { name: "asc" } })
     : [];
   const managerId = canPick && typeof sp.manager === "string" && staff.some((u) => u.id === sp.manager) ? sp.manager : "";
+  // The school, the online branch and the autodrom are different sources of money: each gets its own line.
+  const places = await prisma.branch.findMany({ where: sellBranchScope(viewer), select: { id: true, name: true, online: true, autodrom: true }, orderBy: [{ autodrom: "asc" }, { online: "asc" }, { name: "asc" }] });
+  const branchId = typeof sp.branch === "string" && places.some((b) => b.id === sp.branch) ? sp.branch : "";
   const who = managerId ? { managerId } : {};
+  const where = branchId ? { branchId } : {};
   const inPeriod = between ? { createdAt: between } : {};
   const LIMIT = 500;
 
   const [sales, orders, money, classRefunds] = await Promise.all([
-    prisma.sale.findMany({ where: { AND: [salesScope, who, inPeriod] }, include, orderBy: { createdAt: "desc" }, take: LIMIT + 1 }),
-    // Every manager's orders of the period (not only the chosen one): the table by managers stays whole.
-    prisma.sale.groupBy({ by: ["managerId"], where: { AND: [salesScope, inPeriod, { cancelledAt: null }] }, _count: { _all: true }, _sum: { amount: true } }),
-    prisma.payment.findMany({ where: { cancelledAt: null, ...inPeriod, sale: salesScope }, select: { amount: true, sale: { select: { managerId: true } } } }),
+    prisma.sale.findMany({ where: { AND: [salesScope, who, where, inPeriod] }, include, orderBy: { createdAt: "desc" }, take: LIMIT + 1 }),
+    // Everybody's orders of the period, by manager and branch: each table stays whole when the other filter is on.
+    prisma.sale.groupBy({ by: ["managerId", "branchId"], where: { AND: [salesScope, inPeriod, { cancelledAt: null }] }, _count: { _all: true }, _sum: { amount: true } }),
+    prisma.payment.findMany({ where: { cancelledAt: null, ...inPeriod, sale: salesScope }, select: { amount: true, sale: { select: { managerId: true, branchId: true } } } }),
     viewer.role === "ADMIN" ? prisma.refund.aggregate({ where: inPeriod, _sum: { amount: true } }) : null,
   ]);
 
   const nameOf = (id: string | null) => (id ? (staff.find((u) => u.id === id)?.name ?? staff.find((u) => u.id === id)?.email ?? "—") : "без менеджера");
-  const byManager = new Map<string, { id: string | null; count: number; amount: number; received: number }>();
-  const row = (id: string | null) => {
-    const k = id ?? "";
-    if (!byManager.has(k)) byManager.set(k, { id, count: 0, amount: 0, received: 0 });
-    return byManager.get(k)!;
+  interface Line { id: string | null; count: number; amount: number; received: number }
+  const sumUp = (list: Line[]) => list.reduce((t, m) => ({ count: t.count + m.count, amount: t.amount + m.amount, received: t.received + m.received }), { count: 0, amount: 0, received: 0 });
+  /** Orders and money grouped by one key, with the other filter applied. */
+  const group = (key: "managerId" | "branchId", other: "managerId" | "branchId", only: string) => {
+    const map = new Map<string, Line>();
+    const row = (id: string | null) => {
+      const k = id ?? "";
+      if (!map.has(k)) map.set(k, { id, count: 0, amount: 0, received: 0 });
+      return map.get(k)!;
+    };
+    for (const o of orders) if (!only || o[other] === only) { const l = row(o[key]); l.count += o._count._all; l.amount += o._sum.amount ?? 0; }
+    for (const p of money) if (!only || p.sale[other] === only) row(p.sale[key]).received += p.amount;
+    return [...map.values()];
   };
-  for (const o of orders) Object.assign(row(o.managerId), { count: o._count._all, amount: o._sum.amount ?? 0 });
-  for (const p of money) row(p.sale.managerId).received += p.amount;
-  const managers = [...byManager.values()].sort((a, b) => b.received - a.received || b.amount - a.amount);
-  const shown = managerId ? managers.filter((m) => m.id === managerId) : managers;
-  const total = shown.reduce((t, m) => ({ count: t.count + m.count, amount: t.amount + m.amount, received: t.received + m.received }), { count: 0, amount: 0, received: 0 });
-  const refunded = money.filter((p) => p.amount < 0 && (!managerId || p.sale.managerId === managerId)).reduce((n, p) => n - p.amount, 0);
+  const managers = group("managerId", "branchId", branchId).sort((a, b) => b.received - a.received || b.amount - a.amount);
+  const byBranch = group("branchId", "managerId", managerId);
+  const total = sumUp(managerId ? managers.filter((m) => m.id === managerId) : managers);
+  const refunded = money.filter((p) => p.amount < 0 && (!managerId || p.sale.managerId === managerId) && (!branchId || p.sale.branchId === branchId)).reduce((n, p) => n - p.amount, 0);
+  // Branch lines in a fixed order: the schools, the online branches, then the autodrom; empty ones are shown too.
+  const lineOf = (id: string) => byBranch.find((l) => l.id === id) ?? { id, count: 0, amount: 0, received: 0 };
+  const school = places.filter((b) => !b.autodrom), autodrom = places.filter((b) => b.autodrom);
+  const strays = byBranch.filter((l) => !l.id || !places.some((b) => b.id === l.id));
+  const branchName = (id: string) => places.find((b) => b.id === id)?.name ?? "—";
 
-  const keep = { ...(period.key === "custom" ? { ...(period.fromDay ? { from: period.fromDay } : {}), ...(period.toDay ? { to: period.toDay } : {}) } : period.key !== "month" ? { period: period.key } : {}), ...(managerId ? { manager: managerId } : {}) };
+  const keep = { ...(period.key === "custom" ? { ...(period.fromDay ? { from: period.fromDay } : {}), ...(period.toDay ? { to: period.toDay } : {}) } : period.key !== "month" ? { period: period.key } : {}), ...(managerId ? { manager: managerId } : {}), ...(branchId ? { branch: branchId } : {}) };
   const href = (patch: Record<string, string>, drop: string[] = []) => {
     const q = new URLSearchParams(Object.entries({ ...keep, ...patch }).filter(([k, v]) => v && !drop.includes(k)));
     return `/dashboard/sales${q.size ? `?${q}` : ""}`;
   };
   const hidden = (skip: string[]) => Object.entries(keep).filter(([k]) => !skip.includes(k)).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />);
   const dateCls = "w-40 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-gray-900";
-  const suffix = `${period.label}${managerId ? ` · ${nameOf(managerId)}` : ""}`;
+  const suffix = `${period.label}${branchId ? ` · ${branchName(branchId)}` : ""}${managerId ? ` · ${nameOf(managerId)}` : ""}`;
 
   return (
     <>
@@ -218,19 +233,60 @@ export default async function SalesPage({ searchParams }: PageProps<"/dashboard/
             <Select name="manager" defaultValue={managerId} autoSubmit aria-label="Менеджер" className="w-52 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-gray-900" options={[{ value: "", label: "Все менеджеры" }, ...staff.map((u) => ({ value: u.id, label: u.name ?? u.email ?? "—" }))]} />
           </form>
         )}
-        {(period.key !== "month" || managerId) && <Link href="/dashboard/sales" className="text-sm text-gray-500 underline">Сбросить</Link>}
+        {places.length > 1 && (
+          <form method="get" action="/dashboard/sales">
+            {hidden(["branch"])}
+            <Select name="branch" defaultValue={branchId} autoSubmit aria-label="Филиал" className="w-44 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-gray-900" options={[{ value: "", label: "Все филиалы" }, ...places.map((b) => ({ value: b.id, label: b.name }))]} />
+          </form>
+        )}
+        {(period.key !== "month" || managerId || branchId) && <Link href="/dashboard/sales" className="text-sm text-gray-500 underline">Сбросить</Link>}
       </div>
 
       <div className={`mb-6 grid gap-4 sm:grid-cols-2 ${viewer.role === "ADMIN" ? "xl:grid-cols-4" : "xl:grid-cols-3"}`}>
         <Stat label={`Заказов · ${suffix}`} value={total.count} hint="оформлено в эти дни, без отменённых" />
         <Stat label="На сумму" value={fmtMoney(total.amount)} hint={total.count ? `средний заказ ${fmtMoney(Math.round(total.amount / total.count))}` : "сумма оформленных заказов"} />
         <Stat label="Получено денег" value={fmtMoney(total.received)} hint="оплаты и предоплаты, пришедшие в эти дни, за вычетом возвратов" />
-        {viewer.role === "ADMIN" && <Stat label="Возвраты" value={fmtMoney(refunded + (managerId ? 0 : (classRefunds?._sum.amount ?? 0)))} hint="возвраты денег за эти дни" />}
+        {viewer.role === "ADMIN" && <Stat label="Возвраты" value={fmtMoney(refunded + (managerId || branchId ? 0 : (classRefunds?._sum.amount ?? 0)))} hint="возвраты денег за эти дни" />}
       </div>
+
+      {places.length > 1 && (() => {
+        const all = sumUp(byBranch);
+        const line = (key: string, name: React.ReactNode, l: { count: number; amount: number; received: number }, cls = "hover:bg-gray-50") => (
+          <tr key={key} className={cls}>
+            <Td>{name}</Td>
+            <Td className="tabular-nums">{l.count}</Td>
+            <Td className="tabular-nums">{fmtMoney(l.amount)}</Td>
+            <Td className="font-medium tabular-nums text-gray-900">{fmtMoney(l.received)}</Td>
+            <Td className="tabular-nums text-gray-600">{all.received > 0 ? `${Math.round((l.received / all.received) * 100)}%` : "—"}</Td>
+          </tr>
+        );
+        const branchLine = (b: (typeof places)[number]) => {
+          const on = branchId === b.id;
+          return line(b.id, (
+            <>
+              <Link href={on ? href({}, ["branch"]) : href({ branch: b.id })} className="font-medium text-gray-900 hover:underline">{b.name}</Link>
+              <span className="ml-2 text-xs text-gray-500">{b.autodrom ? "только вождение" : b.online ? "курс, теория онлайн" : "курс, теория очно"}</span>
+              {on && <span className="ml-2"><Badge tone="green">выбран</Badge></span>}
+            </>
+          ), lineOf(b.id), on ? "bg-emerald-50/60" : "hover:bg-gray-50");
+        };
+        return (
+          <div className="mb-6">
+            <h2 className="mb-2 text-base font-semibold text-gray-900">По филиалам · {period.label}{managerId ? ` · ${nameOf(managerId)}` : ""}</h2>
+            <Table head={["Филиал", "Заказов", "На сумму", "Получено денег", "Доля в деньгах"]}>
+              {school.map(branchLine)}
+              {school.length > 1 && autodrom.length > 0 && line("school", "Автошкола всего", sumUp(school.map((b) => lineOf(b.id))), "bg-gray-50 font-semibold")}
+              {autodrom.map(branchLine)}
+              {strays.length > 0 && line("stray", <span className="text-gray-500">без филиала</span>, sumUp(strays))}
+              {line("all", "Всего", all, "bg-gray-50 font-semibold")}
+            </Table>
+          </div>
+        );
+      })()}
 
       {canPick && managers.length > 0 && (
         <div className="mb-6">
-          <h2 className="mb-2 text-base font-semibold text-gray-900">По менеджерам · {period.label}</h2>
+          <h2 className="mb-2 text-base font-semibold text-gray-900">По менеджерам · {period.label}{branchId ? ` · ${branchName(branchId)}` : ""}</h2>
           <Table head={["Менеджер", "Заказов", "На сумму", "Получено денег", "Доля в деньгах"]}>
             {managers.map((m) => {
               const all = managers.reduce((n, x) => n + x.received, 0);

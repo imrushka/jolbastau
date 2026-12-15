@@ -17,7 +17,7 @@ export default async function SchedulePage({ searchParams }: PageProps<"/dashboa
 
   const isTeacher = viewer.role === "TEACHER";
   const branches = await prisma.branch.findMany({
-    where: { online: false, ...(viewer.role === "BRANCH_MANAGER" && viewer.branchId ? { id: viewer.branchId } : {}) },
+    where: { online: false, autodrom: false, ...(viewer.role === "BRANCH_MANAGER" && viewer.branchId ? { id: viewer.branchId } : {}) },
     include: { rooms: { orderBy: { name: "asc" } } },
     orderBy: { name: "asc" },
   });
