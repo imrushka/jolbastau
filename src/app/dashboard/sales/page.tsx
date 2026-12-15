@@ -198,7 +198,6 @@ export default async function SalesPage({ searchParams }: PageProps<"/dashboard/
   const refunded = money.filter((p) => p.amount < 0 && (!managerId || p.sale.managerId === managerId) && (!branchId || p.sale.branchId === branchId)).reduce((n, p) => n - p.amount, 0);
   // Branch lines in a fixed order: the schools, the online branches, then the autodrom; empty ones are shown too.
   const lineOf = (id: string) => byBranch.find((l) => l.id === id) ?? { id, count: 0, amount: 0, received: 0 };
-  const school = places.filter((b) => !b.autodrom), autodrom = places.filter((b) => b.autodrom);
   const strays = byBranch.filter((l) => !l.id || !places.some((b) => b.id === l.id));
   const branchName = (id: string) => places.find((b) => b.id === id)?.name ?? "—";
 
@@ -274,9 +273,7 @@ export default async function SalesPage({ searchParams }: PageProps<"/dashboard/
           <div className="mb-6">
             <h2 className="mb-2 text-base font-semibold text-gray-900">По филиалам · {period.label}{managerId ? ` · ${nameOf(managerId)}` : ""}</h2>
             <Table head={["Филиал", "Заказов", "На сумму", "Получено денег", "Доля в деньгах"]}>
-              {school.map(branchLine)}
-              {school.length > 1 && autodrom.length > 0 && line("school", "Автошкола всего", sumUp(school.map((b) => lineOf(b.id))), "bg-gray-50 font-semibold")}
-              {autodrom.map(branchLine)}
+              {places.map(branchLine)}
               {strays.length > 0 && line("stray", <span className="text-gray-500">без филиала</span>, sumUp(strays))}
               {line("all", "Всего", all, "bg-gray-50 font-semibold")}
             </Table>
