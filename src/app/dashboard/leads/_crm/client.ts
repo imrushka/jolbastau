@@ -24,6 +24,9 @@ export async function api<T = { ok: true }>(url: string, init?: { method?: strin
   return data as T;
 }
 
+/** Deals whose chat this tab has just marked unread by hand: an open panel must not read them again until the deal is opened anew. */
+export const keepUnread = new Set<string>();
+
 export interface LiveEvent { kind: "message" | "lead" | "settings" | "resync"; contactId?: string; leadId?: string; inbound?: boolean }
 
 // One connection per tab, shared by every component on the page.

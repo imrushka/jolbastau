@@ -5,6 +5,7 @@ import { AlertCircle, Check, CheckCheck, Plus, Search } from "lucide-react";
 import type { BoardDTO, BoardStageDTO, LeadCardDTO } from "@/lib/crm/dto";
 import { api, ding, fmtPhone, fmtShort, fmtTime, money, useLive, useNow } from "./client";
 import { LeadPanel, prefetchLead } from "./LeadPanel";
+import { useReadMenu } from "./ReadMenu";
 import { TRIAL_STAGE } from "@/lib/lms/trial-rules";
 import { Select } from "../../_ui/controls";
 import { TrialPatch } from "../../_ui/trial-bits";
@@ -41,6 +42,7 @@ export function Board() {
   const [creating, setCreating] = useState(false);
   const [dragging, setDragging] = useState<LeadCardDTO | null>(null);
   const [over, setOver] = useState<string | null>(null);
+  const [openMenu, readMenu] = useReadMenu();
   const [lostDrop, setLostDrop] = useState<{ lead: LeadCardDTO; stageId: string } | null>(null);
   const [trialFor, setTrialFor] = useState<LeadCardDTO | null>(null);
   const now = useNow();
@@ -164,7 +166,7 @@ export function Board() {
             </header>
             <div className="min-h-0 flex-1 space-y-2 overflow-y-auto px-2 pb-4 pt-2">
               {stage.leads.map((lead) => (
-                <Card key={lead.returned ? `r-${lead.id}` : lead.id} lead={lead} selected={open === lead.id} showTask={stage.kind === "OPEN"} now={now} onOpen={setOpen} onDrag={setDragging} />
+                <Card key={lead.returned ? `r-${lead.id}` : lead.id} lead={lead} selected={open === lead.id} showTask={stage.kind === "OPEN"} now={now} onOpen={setOpen} onDrag={setDragging} onMenu={openMenu} />
               ))}
               {stage.hasMore && (
                 <button type="button" onClick={() => void loadMore(stage)} className="w-full rounded-lg py-1.5 text-xs font-medium text-gray-500 hover:bg-white hover:text-gray-900">
@@ -202,6 +204,7 @@ export function Board() {
       {trialFor && <TrialDialog mode={{ kind: "lead", leadId: trialFor.id, name: trialFor.contact.name }} onClose={() => setTrialFor(null)} onDone={() => void load()} />}
 
       {creating && board && <NewLead board={board} onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); void load(); setOpen(id); }} />}
+      {readMenu}
     </>
   );
 }
@@ -223,7 +226,7 @@ function EscClose({ onClose }: { onClose: () => void }) {
   return null;
 }
 
-const Card = memo(function Card({ lead, selected, showTask, now, onOpen, onDrag }: { lead: LeadCardDTO; selected: boolean; showTask: boolean; now: number; onOpen: (id: string) => void; onDrag: (l: LeadCardDTO | null) => void }) {
+const Card = memo(function Card({ lead, selected, showTask, now, onOpen, onDrag, onMenu }: { lead: LeadCardDTO; selected: boolean; showTask: boolean; now: number; onOpen: (id: string) => void; onDrag: (l: LeadCardDTO | null) => void; onMenu: ReturnType<typeof useReadMenu>[0] }) {
   const c = lead.contact;
   const task = lead.nextTaskAt ? new Date(lead.nextTaskAt).getTime() : null;
   return (
@@ -233,6 +236,7 @@ const Card = memo(function Card({ lead, selected, showTask, now, onOpen, onDrag 
       onDragEnd={() => onDrag(null)}
       onMouseEnter={() => prefetchLead(lead.id)}
       onClick={() => onOpen(lead.id)}
+      onContextMenu={(e) => onMenu(e, { contactId: c.id, leadId: lead.id, unread: c.unread, name: c.name })}
       className={`cursor-pointer rounded-xl bg-white p-2.5 shadow-sm ring-1 transition-shadow hover:shadow-md ${selected ? "ring-2 ring-gray-900" : c.unread > 0 ? "ring-emerald-400" : "ring-gray-200"}`}
     >
       <div className="flex items-start justify-between gap-2">

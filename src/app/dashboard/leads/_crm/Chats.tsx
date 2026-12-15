@@ -6,6 +6,7 @@ import type { ChatRowDTO } from "@/lib/crm/dto";
 import { api, ding, fmtPhone, fmtShort, useLive } from "./client";
 import { useUrlParam } from "./Board";
 import { LeadPanel, prefetchLead } from "./LeadPanel";
+import { useReadMenu } from "./ReadMenu";
 import { CrmBar } from "./Tabs";
 
 /** Messenger view: every conversation on the left, the selected client's deal and chat on the right. */
@@ -15,6 +16,7 @@ export function Chats() {
   const [q, setQ] = useState("");
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [openMenu, readMenu] = useReadMenu();
   const [open, setOpen] = useUrlParam("lead");
   const seq = useRef(0);
   const params = useRef({ q: "", unread: false, shown: 0 });
@@ -91,7 +93,7 @@ export function Chats() {
             {error && <p className="px-3 py-2 text-sm text-red-600">{error}</p>}
             {!chats && !error && <p className="p-6 text-center text-sm text-gray-400">Загрузка…</p>}
             {chats?.length === 0 && <p className="p-6 text-center text-sm text-gray-400">{q || unreadOnly ? "Ничего не найдено" : "Чатов пока нет. Они появятся, когда клиент напишет в WhatsApp."}</p>}
-            {chats?.map((c) => <ChatRow key={c.contactId} chat={c} selected={!!c.leadId && c.leadId === open} onOpen={setOpen} />)}
+            {chats?.map((c) => <ChatRow key={c.contactId} chat={c} selected={!!c.leadId && c.leadId === open} onOpen={setOpen} onMenu={openMenu} />)}
             {hasMore && <button type="button" onClick={() => void more()} className="w-full py-3 text-xs font-medium text-gray-500 hover:text-gray-900">Показать ещё</button>}
           </div>
         </aside>
@@ -103,17 +105,19 @@ export function Chats() {
           )}
         </div>
       </div>
+      {readMenu}
     </>
   );
 }
 
-const ChatRow = memo(function ChatRow({ chat, selected, onOpen }: { chat: ChatRowDTO; selected: boolean; onOpen: (id: string) => void }) {
+const ChatRow = memo(function ChatRow({ chat, selected, onOpen, onMenu }: { chat: ChatRowDTO; selected: boolean; onOpen: (id: string) => void; onMenu: ReturnType<typeof useReadMenu>[0] }) {
   return (
     <button
       type="button"
       disabled={!chat.leadId}
       onMouseEnter={() => chat.leadId && prefetchLead(chat.leadId)}
       onClick={() => chat.leadId && onOpen(chat.leadId)}
+      onContextMenu={(e) => onMenu(e, { contactId: chat.contactId, leadId: chat.leadId, unread: chat.unread, name: chat.name })}
       className={`block w-full border-b border-gray-100 px-3 py-2.5 text-left ${selected ? "bg-gray-100" : "hover:bg-gray-50"}`}
     >
       <div className="flex items-baseline justify-between gap-2">

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { Check, ExternalLink, Phone, Trash2, X } from "lucide-react";
 import type { LeadFullDTO, LeadTaskDTO, MessageDTO } from "@/lib/crm/dto";
-import { api, fmtDateTime, fmtPhone, money, newId, useLive, useMeta, useNow, type Meta } from "./client";
+import { api, fmtDateTime, fmtPhone, keepUnread, money, newId, useLive, useMeta, useNow, type Meta } from "./client";
 import { cancelTrialAction, setTrialOutcomeAction, undoTrialAction } from "../../_actions/trials";
 import { CANCEL_REASONS, canReschedule, NO_SHOW_REASONS, TRIAL_STAGE, type NoShowReason } from "@/lib/lms/trial-rules";
 import { TEMPLATE_PRICE_TG } from "@/lib/crm/rules";
@@ -90,8 +90,10 @@ export function LeadPanel({ leadId, onClose, onOpenLead, onGone }: { leadId: str
   // somebody else's deal: then the server keeps it, and the panel says so.
   const unread = data?.contact.unread ?? 0;
   const [watching, setWatching] = useState<string | null>(null);
+  // Opening a deal reads it, also one marked unread by hand earlier; a mark made while it is open stays.
+  useEffect(() => { keepUnread.delete(leadId); }, [leadId]);
   useEffect(() => {
-    if (!contactId || unread === 0 || document.visibilityState !== "visible") return;
+    if (!contactId || unread === 0 || document.visibilityState !== "visible" || keepUnread.has(leadId)) return;
     void api<{ ok: true; kept?: boolean }>(`/api/crm/chats/${contactId}/read?lead=${encodeURIComponent(leadId)}`, { method: "POST" })
       .then((r) => setWatching(r.kept ? contactId : null))
       .catch(() => {});
