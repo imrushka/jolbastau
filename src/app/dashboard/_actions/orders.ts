@@ -254,28 +254,49 @@ export const moveDueDay = formAction(async (fd) => {
 });
 
 /**
- * Who sold the order, corrected afterwards. The share of every payment of the order moves with it —
- * also for weeks that are already paid out — so only the administrator does this.
+ * Who sold the order and who looks after its deal, corrected afterwards — also on orders long paid.
+ * The share of every payment of the order moves with the seller, for weeks that are already paid out too,
+ * so only the administrator does this.
  */
-export const setSeller = formAction(async (fd) => {
+export const setOrderPeople = formAction(async (fd) => {
   const viewer = await requireRole("ADMIN");
   const saleId = req(fd, "saleId", "Заказ");
   const raw = req(fd, "managerId", "Кто продал");
-  const leadId = await prisma.$transaction(async (tx) => {
+  const keeperRaw = opt(fd, "responsibleId");
+  const name = (u: { name: string | null; email: string | null } | null, none: string) => (u ? (u.name ?? u.email ?? "—") : none);
+  const result = await prisma.$transaction(async (tx) => {
     await lockSale(tx, saleId);
-    const sale = await tx.sale.findUnique({ where: { id: saleId }, select: { managerId: true, leadId: true, manager: { select: { name: true, email: true } } } });
+    const sale = await tx.sale.findUnique({
+      where: { id: saleId },
+      select: { managerId: true, manager: { select: { name: true, email: true } }, lead: { select: { id: true, responsibleId: true, responsible: { select: { name: true, email: true } } } } },
+    });
     if (!sale) throw new UserError("Заказ не найден");
-    const next = raw === NO_SELLER ? null : await tx.user.findFirst({ where: { id: raw, role: { in: [...SELLER_ROLES] } }, select: { id: true, name: true, email: true } });
+    const done: string[] = [];
+
+    const next = raw === NO_SELLER ? null : await tx.user.findFirst({ where: { id: raw, OR: [{ role: { in: [...SELLER_ROLES] } }, { id: sale.managerId ?? "" }] }, select: { id: true, name: true, email: true } });
     if (raw !== NO_SELLER && !next) throw new UserError("Продавцом может быть менеджер по продажам или менеджер филиала");
-    if ((next?.id ?? null) === sale.managerId) return null;
-    await tx.sale.update({ where: { id: saleId }, data: { managerId: next?.id ?? null } });
-    const name = (u: { name: string | null; email: string | null } | null) => (u ? (u.name ?? u.email ?? "—") : "без менеджера");
-    if (sale.leadId) await tx.leadEvent.create({ data: { leadId: sale.leadId, kind: "FIELD", authorId: viewer.id, text: `Кто продал: ${name(sale.manager)} → ${name(next)}` } });
-    return sale.leadId;
+    if ((next?.id ?? null) !== sale.managerId) {
+      await tx.sale.update({ where: { id: saleId }, data: { managerId: next?.id ?? null } });
+      const text = `Кто продал: ${name(sale.manager, "без менеджера")} → ${name(next, "без менеджера")}`;
+      if (sale.lead) await tx.leadEvent.create({ data: { leadId: sale.lead.id, kind: "FIELD", authorId: viewer.id, text } });
+      done.push(text);
+    }
+
+    // The deal's responsible: its open tasks («Получить доплату» and the rest) go with them.
+    if (sale.lead && keeperRaw && keeperRaw !== sale.lead.responsibleId) {
+      const keeper = await tx.user.findFirst({ where: { id: keeperRaw, role: { in: ["ADMIN", "BRANCH_MANAGER", "SALES"] } }, select: { id: true, name: true, email: true } });
+      if (!keeper) throw new UserError("Вести сделку может сотрудник: администратор или менеджер");
+      await tx.lead.update({ where: { id: sale.lead.id }, data: { responsibleId: keeper.id } });
+      await tx.leadTask.updateMany({ where: { leadId: sale.lead.id, doneAt: null, OR: [{ assigneeId: sale.lead.responsibleId }, { assigneeId: null }] }, data: { assigneeId: keeper.id } });
+      const text = `Ответственный: ${name(sale.lead.responsible, "не назначен")} → ${name(keeper, "—")}`;
+      await tx.leadEvent.create({ data: { leadId: sale.lead.id, kind: "RESPONSIBLE", authorId: viewer.id, text } });
+      done.push(text);
+    }
+    return { leadId: sale.lead?.id ?? null, done };
   });
-  if (leadId) emit({ kind: "lead", leadId });
+  if (result.leadId && result.done.length) emit({ kind: "lead", leadId: result.leadId });
   refresh();
-  return { message: "Сохранено" };
+  return { message: result.done.length ? result.done.join(". ") : "Ничего не изменилось" };
 });
 
 /**

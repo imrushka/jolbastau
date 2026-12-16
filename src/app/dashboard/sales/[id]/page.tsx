@@ -7,7 +7,7 @@ import { dayText, dueState, groupRisk } from "@/lib/lms/due";
 import { sellableBranches } from "@/lib/lms/order-view";
 import { fmtDate, fmtDateTime, fmtMoney, todayLocal } from "@/lib/lms/time";
 import { NO_SELLER, NO_SELLER_LABEL, SELLER_ROLES } from "@/lib/lms/seller";
-import { addPayment, cancelSale, markOrder, moveDueDay, setOrderDate, setSeller, undoPayment, updateOrder } from "../../_actions/orders";
+import { addPayment, cancelSale, markOrder, moveDueDay, setOrderDate, setOrderPeople, undoPayment, updateOrder } from "../../_actions/orders";
 import { DateInput, Select } from "../../_ui/controls";
 import { ActionForm, ConfirmButton, SubmitButton } from "../../_ui/form";
 import { Badge, Card, Field, inputCls, PageHeader } from "../../_ui/ui";
@@ -25,7 +25,7 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
     include: {
       student: { include: { memberships: { where: { leftAt: null }, include: { group: true } } } },
       branch: true, priceList: true, manager: { select: { name: true } },
-      lead: { select: { id: true, number: true, stage: { select: { name: true } }, responsible: { select: { name: true, email: true } } } },
+      lead: { select: { id: true, number: true, responsibleId: true, stage: { select: { name: true } }, responsible: { select: { name: true, email: true } } } },
       payments: { include: { author: { select: { name: true } } }, orderBy: { createdAt: "asc" } },
     },
   });
@@ -50,10 +50,13 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
   const capDay = groupDay && groupDay >= today ? groupDay : null;
   const risk = state.due > 0 && state.status !== "CANCELLED" ? groupRisk(groupDay, today) : null;
   const workDays = sale.branch?.workDays ?? [1, 2, 3, 4, 5, 6, 7];
-  // Who sold can be corrected afterwards, by the administrator only: the share of every payment moves with it.
-  const sellers = viewer.role === "ADMIN" && state.status !== "CANCELLED"
-    ? await prisma.user.findMany({ where: { OR: [{ role: { in: [...SELLER_ROLES] } }, ...(sale.managerId ? [{ id: sale.managerId }] : [])] }, select: { id: true, name: true, email: true }, orderBy: { name: "asc" } })
+  // Who sold and who looks after the deal can be corrected afterwards — on any order, also a paid or cancelled one —
+  // by the administrator only: the share of every payment moves with the seller.
+  const staff = viewer.role === "ADMIN"
+    ? await prisma.user.findMany({ where: { role: { in: ["ADMIN", "BRANCH_MANAGER", "SALES"] } }, select: { id: true, name: true, email: true, role: true }, orderBy: { name: "asc" } })
     : [];
+  const person = (u: { id: string; name: string | null; email: string | null }) => ({ value: u.id, label: u.name ?? u.email ?? "—" });
+  const sellers = staff.filter((u) => (SELLER_ROLES as readonly string[]).includes(u.role) || u.id === sale.managerId).map(person);
 
   // Editing: an order with money on it keeps its price version; an unpaid one follows the branch's current prices.
   let branches = editable && sale.branch ? (await sellableBranches(viewer)).filter((b) => b.id === sale.branchId) : [];
@@ -232,12 +235,20 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
             </Card>
           )}
 
-          {sellers.length > 0 && (
-            <Card title="Кто продал">
-              <ActionForm action={setSeller} className="flex flex-col gap-3">
+          {viewer.role === "ADMIN" && (
+            <Card title="Кто продал и кто ведёт">
+              <ActionForm action={setOrderPeople} className="flex flex-col gap-3">
                 <input type="hidden" name="saleId" value={sale.id} />
-                <Select name="managerId" defaultValue={sale.managerId ?? NO_SELLER} options={[{ value: NO_SELLER, label: NO_SELLER_LABEL }, ...sellers.map((u) => ({ value: u.id, label: u.name ?? u.email ?? "—" }))]} />
-                <p className="text-xs text-gray-500">Процент со всех оплат этого заказа переходит к выбранному менеджеру — и за недели, которые уже выплачены. «Без менеджера»: процент никому, в план не идёт. Кто ведёт сделку, меняется в самой сделке.</p>
+                <Field label="Кто продал" hint="Получает процент со всех оплат этого заказа, и он идёт в его план — также за недели, которые уже выплачены. «Без менеджера»: процент никому.">
+                  <Select name="managerId" defaultValue={sale.managerId ?? NO_SELLER} options={[{ value: NO_SELLER, label: NO_SELLER_LABEL }, ...sellers]} />
+                </Field>
+                {sale.lead ? (
+                  <Field label="Кто ведёт сделку" hint="Получает задачи по сделке и напоминание о доплате; открытые задачи переходят к нему.">
+                    <Select name="responsibleId" defaultValue={sale.lead.responsibleId ?? ""} options={[...(sale.lead.responsibleId ? [] : [{ value: "", label: "— не назначен —" }]), ...staff.map(person)]} />
+                  </Field>
+                ) : (
+                  <p className="text-xs text-gray-500">У заказа нет сделки (клиент без телефона), поэтому вести её некому.</p>
+                )}
                 <div><SubmitButton>Сохранить</SubmitButton></div>
               </ActionForm>
             </Card>
