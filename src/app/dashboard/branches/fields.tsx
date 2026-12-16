@@ -1,8 +1,9 @@
 import { WEEKDAY_SHORT } from "@/lib/lms/time";
 import { TimeInput } from "../_ui/controls";
+import { SelectField } from "../_ui/pickers";
 import { Field, inputCls } from "../_ui/ui";
 
-export function BranchFields({ b, admin = false }: { b?: { name: string; address: string; opensAt: string; closesAt: string; workDays: number[]; online: boolean; maxDiscountPct: number; certDays: number }; admin?: boolean }) {
+export function BranchFields({ b, admin = false, staff = [] }: { b?: { name: string; address: string; opensAt: string; closesAt: string; workDays: number[]; online: boolean; maxDiscountPct: number; certDays: number; keeperId: string | null }; admin?: boolean; /** Who can look after the branch's deals; the administrator picks one. */ staff?: { id: string; name: string }[] }) {
   const days = b?.workDays ?? [1, 2, 3, 4, 5, 6];
   return (
     <>
@@ -47,6 +48,13 @@ export function BranchFields({ b, admin = false }: { b?: { name: string; address
           <Field label="Срок сертификата, дней" hint="от запуска на avtomektep.kz до готовности">
             <input type="number" name="certDays" min={1} defaultValue={b?.certDays ?? 75} required className={inputCls} />
           </Field>
+          <div className="sm:col-span-2">
+            <SelectField
+              label="Кто ведёт сделки без менеджера" name="keeperId" required={false} options={staff} value={b?.keeperId}
+              placeholder="— менеджер филиала, иначе тот, кто оформил заказ —"
+              hint="Клиент пришёл сам, и продажу никто из менеджеров не вёл: этот человек получает сделку, задачи по ней и напоминание о доплате. Процент за такую продажу не начисляется."
+            />
+          </div>
         </div>
       )}
     </>

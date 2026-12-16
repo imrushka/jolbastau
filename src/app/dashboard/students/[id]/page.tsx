@@ -179,7 +179,7 @@ export default async function StudentPage({ params }: PageProps<"/dashboard/stud
                           {st.status === "PREPAID" && <> · внесено {fmtMoney(st.paid)}, <span className="font-medium text-red-700">должен {fmtMoney(st.due)}</span></>}
                         </p>
                         <p className="text-xs text-gray-400">
-                          {fmtDateTime(s.createdAt)} · {s.manager?.name ?? "—"}{s.branch && ` · ${s.branch.name}`}
+                          {fmtDateTime(s.createdAt)} · {s.manager?.name ?? "без менеджера"}{s.branch && ` · ${s.branch.name}`}
                           {cert.status !== "NONE" && ` · сертификат: ${CERT_LABEL[cert.status].toLowerCase()}${cert.status === "IN_PROGRESS" ? `, ещё ${cert.daysLeft} дн.` : ""}`}
                           {s.spravka && ` · справка ${s.spravkaIssuedAt ? "выдана" : "не выдана"}`}
                           {s.pddSubscription && ` · тесты ПДД ${s.pddOpenedAt ? "открыты" : "не открыты"}`}

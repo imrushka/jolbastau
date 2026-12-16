@@ -6,7 +6,8 @@ import { CERT_LABEL, certState, contentsText, ORDER_STATUS_LABEL, orderState, pa
 import { dayText, dueState, groupRisk } from "@/lib/lms/due";
 import { sellableBranches } from "@/lib/lms/order-view";
 import { fmtDate, fmtDateTime, fmtMoney, todayLocal } from "@/lib/lms/time";
-import { addPayment, cancelSale, markOrder, moveDueDay, setOrderDate, undoPayment, updateOrder } from "../../_actions/orders";
+import { NO_SELLER, NO_SELLER_LABEL, SELLER_ROLES } from "@/lib/lms/seller";
+import { addPayment, cancelSale, markOrder, moveDueDay, setOrderDate, setSeller, undoPayment, updateOrder } from "../../_actions/orders";
 import { DateInput, Select } from "../../_ui/controls";
 import { ActionForm, ConfirmButton, SubmitButton } from "../../_ui/form";
 import { Badge, Card, Field, inputCls, PageHeader } from "../../_ui/ui";
@@ -24,7 +25,7 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
     include: {
       student: { include: { memberships: { where: { leftAt: null }, include: { group: true } } } },
       branch: true, priceList: true, manager: { select: { name: true } },
-      lead: { select: { id: true, number: true, stage: { select: { name: true } } } },
+      lead: { select: { id: true, number: true, stage: { select: { name: true } }, responsible: { select: { name: true, email: true } } } },
       payments: { include: { author: { select: { name: true } } }, orderBy: { createdAt: "asc" } },
     },
   });
@@ -49,6 +50,10 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
   const capDay = groupDay && groupDay >= today ? groupDay : null;
   const risk = state.due > 0 && state.status !== "CANCELLED" ? groupRisk(groupDay, today) : null;
   const workDays = sale.branch?.workDays ?? [1, 2, 3, 4, 5, 6, 7];
+  // Who sold can be corrected afterwards, by the administrator only: the share of every payment moves with it.
+  const sellers = viewer.role === "ADMIN" && state.status !== "CANCELLED"
+    ? await prisma.user.findMany({ where: { OR: [{ role: { in: [...SELLER_ROLES] } }, ...(sale.managerId ? [{ id: sale.managerId }] : [])] }, select: { id: true, name: true, email: true }, orderBy: { name: "asc" } })
+    : [];
 
   // Editing: an order with money on it keeps its price version; an unpaid one follows the branch's current prices.
   let branches = editable && sale.branch ? (await sellableBranches(viewer)).filter((b) => b.id === sale.branchId) : [];
@@ -60,7 +65,7 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
     <>
       <PageHeader
         title={`Заказ · ${sale.student.name}`}
-        subtitle={<>{fmtDateTime(sale.createdAt)} · {sale.branch?.name ?? "без филиала"} · {sale.manager?.name ?? "—"}{sale.lead && <> · {canSee(viewer, "leads") ? <Link href={`/dashboard/leads?lead=${sale.lead.id}`} className="underline">сделка #{sale.lead.number}</Link> : `сделка #${sale.lead.number}`} ({sale.lead.stage.name})</>}</>}
+        subtitle={<>{fmtDateTime(sale.createdAt)} · {sale.branch?.name ?? "без филиала"} · {sale.manager ? `продал(а): ${sale.manager.name ?? "—"}` : "без менеджера — клиент пришёл сам"}{sale.lead && <> · {canSee(viewer, "leads") ? <Link href={`/dashboard/leads?lead=${sale.lead.id}`} className="underline">сделка #{sale.lead.number}</Link> : `сделка #${sale.lead.number}`} ({sale.lead.stage.name}){sale.lead.responsible && <>, ведёт {sale.lead.responsible.name ?? sale.lead.responsible.email}</>}</>}</>}
         actions={<Link href={`/dashboard/students/${sale.studentId}`} className="text-sm font-medium text-gray-600 underline hover:text-gray-900">Карточка студента</Link>}
       />
 
@@ -224,6 +229,17 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
                   </div>
                 ))}
               </div>
+            </Card>
+          )}
+
+          {sellers.length > 0 && (
+            <Card title="Кто продал">
+              <ActionForm action={setSeller} className="flex flex-col gap-3">
+                <input type="hidden" name="saleId" value={sale.id} />
+                <Select name="managerId" defaultValue={sale.managerId ?? NO_SELLER} options={[{ value: NO_SELLER, label: NO_SELLER_LABEL }, ...sellers.map((u) => ({ value: u.id, label: u.name ?? u.email ?? "—" }))]} />
+                <p className="text-xs text-gray-500">Процент со всех оплат этого заказа переходит к выбранному менеджеру — и за недели, которые уже выплачены. «Без менеджера»: процент никому, в план не идёт. Кто ведёт сделку, меняется в самой сделке.</p>
+                <div><SubmitButton>Сохранить</SubmitButton></div>
+              </ActionForm>
             </Card>
           )}
 

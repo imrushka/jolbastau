@@ -21,7 +21,8 @@ export default async function BranchPage({ params }: PageProps<"/dashboard/branc
     include: {
       rooms: { orderBy: [{ name: "asc" }], include: { _count: { select: { groups: true } } } },
       groups: { orderBy: { firstLessonAt: "desc" }, include: { teacher: true, room: true, _count: { select: { memberships: { where: { leftAt: null } } } } } },
-      managers: { select: { name: true, email: true } },
+      managers: { select: { name: true, email: true }, orderBy: { createdAt: "asc" } },
+      keeper: { select: { name: true, email: true } },
       priceLists: { orderBy: { createdAt: "desc" }, include: { author: { select: { name: true } }, _count: { select: { sales: true } } } },
     },
   });
@@ -30,6 +31,10 @@ export default async function BranchPage({ params }: PageProps<"/dashboard/branc
   const otherRooms = branch.rooms.filter((r) => r.trialPriority == null);
   const versions = branch.priceLists.map((v) => ({ ...v, prices: parsePrices(v.data) }));
   const shared = isShared(branch);
+  const staff = viewer.role === "ADMIN"
+    ? (await prisma.user.findMany({ where: { role: { in: ["ADMIN", "BRANCH_MANAGER", "SALES"] } }, select: { id: true, name: true, email: true }, orderBy: { name: "asc" } })).map((u) => ({ id: u.id, name: u.name ?? u.email ?? u.id }))
+    : [];
+  const keeper = branch.keeper ?? branch.managers[0] ?? null;
 
   return (
     <>
@@ -43,13 +48,16 @@ export default async function BranchPage({ params }: PageProps<"/dashboard/branc
         <Card title="Данные филиала">
           <ActionForm action={updateBranch}>
             <input type="hidden" name="id" value={branch.id} />
-            <BranchFields b={branch} admin={viewer.role === "ADMIN"} />
+            <BranchFields b={branch} admin={viewer.role === "ADMIN"} staff={staff} />
             <div>
               <SubmitButton>Сохранить</SubmitButton>
             </div>
           </ActionForm>
           <p className="mt-5 text-sm text-gray-500">
-            Менеджеры: {branch.managers.length ? branch.managers.map((m) => m.name ?? m.email).join(", ") : "не назначены"}
+            {shared ? "Своего менеджера нет: продают все менеджеры." : <>Менеджеры: {branch.managers.length ? branch.managers.map((m) => m.name ?? m.email).join(", ") : "не назначены"}</>}
+          </p>
+          <p className="mt-1 text-sm text-gray-500">
+            Сделки без менеджера (клиент пришёл сам) ведёт: {keeper ? (keeper.name ?? keeper.email) : "тот, кто оформил заказ"}
           </p>
           {viewer.role === "ADMIN" && (
             <ActionForm action={deleteBranch} className="mt-4">

@@ -8,6 +8,7 @@ import { emit } from "@/lib/crm/bus";
 import { cancelOrder, cancelPayment, currentPriceList, launchCert, lockSale, receiveCert, recordPayment, resolveLead, setDueDay, syncLead } from "@/lib/lms/orders";
 import { branchRule, isDrivingPackage, MIN_PAYMENT, orderState, parsePrices, priceOrder, type OrderInput, type PriceData } from "@/lib/lms/pricing";
 import { THEORY_COURSE_MIN } from "@/lib/lms/schedule";
+import { dealKeeper, NO_SELLER, pickSeller, SELLER_ROLES } from "@/lib/lms/seller";
 import { heldByPurchaseTx } from "@/lib/lms/trials";
 import { fmtDate, fmtMoney, parseLocal, todayLocal } from "@/lib/lms/time";
 import { bool, date, formAction, int, opt, req, str, UserError } from "./util";
@@ -147,7 +148,15 @@ export const createOrder = formAction(async (fd) => {
   // A debt is left: the manager asks the client when the rest will come. With no money taken yet the day is optional.
   const dueDay = pay < data.amount ? opt(fd, "dueDay") : null;
   if (pay > 0 && pay < data.amount && !dueDay) throw new UserError("Предоплата: укажите, до какого дня клиент доплатит остаток — спросите его");
-  const managerId = viewer.role === "ADMIN" ? opt(fd, "managerId") ?? viewer.id : viewer.id;
+  // Who sold (earns the share) and who looks after the deal are two different people — see lib/lms/seller.
+  const [sellers, branchManagers] = await Promise.all([
+    prisma.user.findMany({ where: { role: { in: [...SELLER_ROLES] } }, select: { id: true } }),
+    prisma.user.findMany({ where: { role: "BRANCH_MANAGER", branchId: branch.id }, select: { id: true }, orderBy: { createdAt: "asc" } }),
+  ]);
+  const picked = pickSeller(viewer, opt(fd, "managerId"), sellers.map((u) => u.id));
+  if ("error" in picked) throw new UserError(picked.error);
+  const managerId = picked.sellerId;
+  const keeperId = dealKeeper({ sellerId: managerId, keeperId: branch.keeperId, branchManagers: branchManagers.map((u) => u.id), authorId: viewer.id });
 
   const { saleId, leadId } = await prisma.$transaction(async (tx) => {
     let studentId = str(fd, "studentId");
@@ -156,11 +165,21 @@ export const createOrder = formAction(async (fd) => {
       if (!name) throw new UserError("Выберите студента или введите имя нового");
       studentId = (await tx.student.create({ data: { name, phone: opt(fd, "newPhone") } })).id;
     }
-    const leadId = await resolveLead(tx, { studentId, leadId: opt(fd, "leadId"), authorId: viewer.id });
+    const leadId = await resolveLead(tx, { studentId, leadId: opt(fd, "leadId"), authorId: viewer.id, keeperId });
+    // Nobody sold it, so the deal is the only place where somebody answers for the client and the rest of the money.
+    if (!managerId && !leadId) throw new UserError("Продажа без менеджера: укажите телефон клиента — по нему появится сделка, и будет кому напомнить о доплате");
+    // A deal nobody answered for gets its keeper; one that already has a responsible keeps them.
+    if (leadId) {
+      const had = await tx.lead.updateMany({ where: { id: leadId, responsibleId: null }, data: { responsibleId: keeperId } });
+      if (had.count) {
+        const who = await tx.user.findUnique({ where: { id: keeperId }, select: { name: true, email: true } });
+        await tx.leadEvent.create({ data: { leadId, kind: "RESPONSIBLE", authorId: viewer.id, text: `Ответственный: не назначен → ${who?.name ?? who?.email ?? "—"}` } });
+      }
+    }
     const sale = await tx.sale.create({ data: { ...data, studentId, managerId, branchId: branch.id, leadId, priceListId: list?.id ?? null, ...(at ? { createdAt: at } : {}) } });
     if (leadId) {
       await tx.lead.update({ where: { id: leadId }, data: { budget: data.amount } });
-      await tx.leadEvent.create({ data: { leadId, kind: "FIELD", authorId: viewer.id, text: `Оформлен заказ на ${fmtMoney(data.amount)}${data.packageName ? `: ${data.packageName}` : ""}${manual ? " — цена задана вручную (продажа по старым условиям)" : ""}` } });
+      await tx.leadEvent.create({ data: { leadId, kind: "FIELD", authorId: viewer.id, text: `Оформлен заказ на ${fmtMoney(data.amount)}${data.packageName ? `: ${data.packageName}` : ""}${manual ? " — цена задана вручную (продажа по старым условиям)" : ""}${managerId ? "" : ". Без менеджера: клиент пришёл сам"}` } });
     }
     // Buying at the desk right after the trial is the mark itself: a started trial without one counts as held.
     await heldByPurchaseTx(tx, { leadId, studentId }, viewer.id);
@@ -232,6 +251,31 @@ export const moveDueDay = formAction(async (fd) => {
   if (leadId) emit({ kind: "lead", leadId });
   refresh();
   return { message: "День доплаты сохранён" };
+});
+
+/**
+ * Who sold the order, corrected afterwards. The share of every payment of the order moves with it —
+ * also for weeks that are already paid out — so only the administrator does this.
+ */
+export const setSeller = formAction(async (fd) => {
+  const viewer = await requireRole("ADMIN");
+  const saleId = req(fd, "saleId", "Заказ");
+  const raw = req(fd, "managerId", "Кто продал");
+  const leadId = await prisma.$transaction(async (tx) => {
+    await lockSale(tx, saleId);
+    const sale = await tx.sale.findUnique({ where: { id: saleId }, select: { managerId: true, leadId: true, manager: { select: { name: true, email: true } } } });
+    if (!sale) throw new UserError("Заказ не найден");
+    const next = raw === NO_SELLER ? null : await tx.user.findFirst({ where: { id: raw, role: { in: [...SELLER_ROLES] } }, select: { id: true, name: true, email: true } });
+    if (raw !== NO_SELLER && !next) throw new UserError("Продавцом может быть менеджер по продажам или менеджер филиала");
+    if ((next?.id ?? null) === sale.managerId) return null;
+    await tx.sale.update({ where: { id: saleId }, data: { managerId: next?.id ?? null } });
+    const name = (u: { name: string | null; email: string | null } | null) => (u ? (u.name ?? u.email ?? "—") : "без менеджера");
+    if (sale.leadId) await tx.leadEvent.create({ data: { leadId: sale.leadId, kind: "FIELD", authorId: viewer.id, text: `Кто продал: ${name(sale.manager)} → ${name(next)}` } });
+    return sale.leadId;
+  });
+  if (leadId) emit({ kind: "lead", leadId });
+  refresh();
+  return { message: "Сохранено" };
 });
 
 /**

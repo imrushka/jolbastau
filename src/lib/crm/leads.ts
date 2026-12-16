@@ -104,14 +104,14 @@ export async function findFreeLead(tx: Tx, contactId: string) {
  * `alongside` is the one exception: a second, unrelated purchase while the first deal still waits for the rest
  * of its money. Then only an open deal without an order counts as "already there".
  */
-export async function startNewDeal(tx: Tx, contact: { id: string; name: string }, o: { authorId?: string | null; why: string; stageId?: string; alongside?: { id: string; number: number } }) {
+export async function startNewDeal(tx: Tx, contact: { id: string; name: string }, o: { authorId?: string | null; /** Who looks after the deal, when that is not the author. */ responsibleId?: string | null; why: string; stageId?: string; alongside?: { id: string; number: number } }) {
   const open = o.alongside ? await findFreeLead(tx, contact.id) : await findOpenLead(tx, contact.id);
   if (open) return open;
   const wanted = o.stageId ? await tx.leadStage.findUnique({ where: { id: o.stageId } }) : null;
   const stage = wanted?.kind === "OPEN" ? wanted : await tx.leadStage.findFirst({ where: { kind: "OPEN" }, orderBy: { position: "asc" } });
   if (!stage) throw new UserError("В воронке нет рабочих этапов");
   const previous = o.alongside ?? await tx.lead.findFirst({ where: { contactId: contact.id }, orderBy: { createdAt: "desc" }, select: { id: true, number: true } });
-  const lead = await tx.lead.create({ data: { name: contact.name, contactId: contact.id, stageId: stage.id, responsibleId: o.authorId ?? null } });
+  const lead = await tx.lead.create({ data: { name: contact.name, contactId: contact.id, stageId: stage.id, responsibleId: o.responsibleId ?? o.authorId ?? null } });
   await logEvent(tx, lead.id, "CREATED", previous ? `${o.why} (${o.alongside ? "первая сделка" : "предыдущая сделка"}: #${previous.number})` : o.why, o.authorId);
   if (previous) await logEvent(tx, previous.id, "FIELD", o.alongside ? `Ещё одна покупка: создана отдельная сделка #${lead.number}` : `Клиент вернулся: создана новая сделка #${lead.number}`, o.authorId);
   await tx.contact.update({ where: { id: contact.id }, data: { attentionAt: null } });

@@ -36,6 +36,7 @@ model User {
   teacher Teacher?
   student Student?
   sales   Sale[]   @relation("SaleManager")
+  keptBranches Branch[] @relation("BranchKeeper")
   payments   Payment[]   @relation("PaymentAuthor")
   priceLists PriceList[] @relation("PriceListAuthor")
   refunds Refund[] @relation("RefundAuthor")
@@ -195,6 +196,10 @@ model Branch {
   lessons  Lesson[]
   sales        Sale[]
   managers     User[]                @relation("BranchManagers")
+  /// Who looks after the branch's deals that have no sales manager (a client who walked in): gets the deal,
+  /// its tasks and the «Доплатит до» reminder. Empty: the branch's own manager, else whoever typed the order in.
+  keeperId     String?
+  keeper       User?                 @relation("BranchKeeper", fields: [keeperId], references: [id], onDelete: SetNull)
   availability TeacherAvailability[]
   teachers     TeacherBranch[]
   tasks        Task[]
@@ -495,6 +500,8 @@ model Sale {
   id         String  @id @default(cuid())
   studentId  String
   student    Student @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  /// Who sold: the sales manager who earns the share of this order's payments. Empty — nobody sold it,
+  /// the client came by themselves; the deal is then looked after by the branch's keeper.
   managerId  String?
   manager    User?   @relation("SaleManager", fields: [managerId], references: [id], onDelete: SetNull)
   branchId   String?

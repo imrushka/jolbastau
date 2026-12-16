@@ -9,7 +9,7 @@ import { scheduleTx } from "@/lib/lms/booking";
 import { syncOverbookedTasks } from "@/lib/lms/tasks";
 import { assertTrialsCovered } from "@/lib/lms/trials";
 import { defaultPrices } from "@/lib/lms/pricing";
-import { bool, formAction, int, ints, req, str, time, UserError } from "./util";
+import { bool, formAction, int, ints, opt, req, str, time, UserError } from "./util";
 
 /** Rooms that take trial lessons, in the order they are tried. Rewrites the numbers as 1, 2, 3… */
 async function saveTrialOrder(tx: Prisma.TransactionClient, branchId: string, ids: string[]) {
@@ -30,11 +30,13 @@ function branchData(fd: FormData) {
   return { name: req(fd, "name", "Название"), address: req(fd, "address", "Адрес"), opensAt, closesAt, workDays };
 }
 
-/** Discount cap and certificate term: the administrator's settings. */
-function saleSettings(fd: FormData) {
+/** Discount cap, certificate term and who looks after sales without a manager: the administrator's settings. */
+async function saleSettings(fd: FormData) {
   const maxDiscountPct = int(fd, "maxDiscountPct", { label: "Максимальная скидка" });
   if (maxDiscountPct > 100) throw new UserError("Максимальная скидка — от 0 до 100%");
-  return { maxDiscountPct, certDays: int(fd, "certDays", { min: 1, label: "Срок сертификата" }) };
+  const keeperId = opt(fd, "keeperId");
+  if (keeperId && !(await prisma.user.count({ where: { id: keeperId, role: { in: ["ADMIN", "BRANCH_MANAGER", "SALES"] } } }))) throw new UserError("Вести сделки может сотрудник: администратор или менеджер");
+  return { maxDiscountPct, certDays: int(fd, "certDays", { min: 1, label: "Срок сертификата" }), keeperId };
 }
 
 export const createBranch = formAction(async (fd) => {
@@ -43,7 +45,7 @@ export const createBranch = formAction(async (fd) => {
   if (kind === "autodrom" && (await prisma.branch.count({ where: { autodrom: true } }))) throw new UserError("Филиал «Автодром» уже есть — второй не нужен");
   // A new branch starts with the current poster prices; the administrator edits them on the branch page.
   const b = await prisma.branch.create({
-    data: { ...branchData(fd), ...saleSettings(fd), online: kind === "online", autodrom: kind === "autodrom", priceLists: { create: { data: defaultPrices(kind) as object, note: "Стартовый прайс", authorId: viewer.id } } },
+    data: { ...branchData(fd), ...(await saleSettings(fd)), online: kind === "online", autodrom: kind === "autodrom", priceLists: { create: { data: defaultPrices(kind) as object, note: "Стартовый прайс", authorId: viewer.id } } },
   });
   redirect(`/dashboard/branches/${b.id}`);
 });
@@ -52,7 +54,7 @@ export const updateBranch = formAction(async (fd) => {
   const viewer = await requireRole("ADMIN", "BRANCH_MANAGER");
   const id = req(fd, "id", "id");
   assertBranch(viewer, id);
-  const data = { ...branchData(fd), ...(viewer.role === "ADMIN" ? saleSettings(fd) : {}) };
+  const data = { ...branchData(fd), ...(viewer.role === "ADMIN" ? await saleSettings(fd) : {}) };
   // Shorter hours or fewer working days must not strand a booked trial.
   await scheduleTx(async (tx) => {
     await tx.branch.update({ where: { id }, data });

@@ -5,6 +5,7 @@ import { requireSection, saleScope, sellBranchScope } from "@/lib/lms/access";
 import { dayText, debtRank, dueState, groupRisk, URGENT_RANK } from "@/lib/lms/due";
 import { monthRange } from "@/lib/lms/payroll";
 import { CERT_LABEL, certState, contentsText, ORDER_STATUS_LABEL, orderState } from "@/lib/lms/pricing";
+import { NO_SELLER } from "@/lib/lms/seller";
 import { addDays, fmtDate, fmtDateTime, fmtMoney, parseLocal, todayLocal } from "@/lib/lms/time";
 import { DateInput, Select } from "../_ui/controls";
 import { fmtDay } from "../_ui/pay-bits";
@@ -185,11 +186,14 @@ export default async function SalesPage({ searchParams }: PageProps<"/dashboard/
   const staff = canPick
     ? await prisma.user.findMany({ where: { OR: [{ role: { in: ["ADMIN", "BRANCH_MANAGER", "SALES"] } }, { sales: { some: salesScope } }] }, select: { id: true, name: true, email: true }, orderBy: { name: "asc" } })
     : [];
-  const managerId = canPick && typeof sp.manager === "string" && staff.some((u) => u.id === sp.manager) ? sp.manager : "";
+  // "none" — orders nobody sold: the client came by themselves.
+  const managerId = canPick && typeof sp.manager === "string" && (sp.manager === NO_SELLER || staff.some((u) => u.id === sp.manager)) ? sp.manager : "";
+  /** The filter as it stands in the data: a user's id, null for "nobody sold", undefined for no filter. */
+  const sellerKey = managerId === NO_SELLER ? null : managerId || undefined;
   // The school, the online branch and the autodrom are different sources of money: each gets its own line.
   const places = await prisma.branch.findMany({ where: sellBranchScope(viewer), select: { id: true, name: true, online: true, autodrom: true }, orderBy: [{ autodrom: "asc" }, { online: "asc" }, { name: "asc" }] });
   const branchId = typeof sp.branch === "string" && places.some((b) => b.id === sp.branch) ? sp.branch : "";
-  const who = managerId ? { managerId } : {};
+  const who = sellerKey !== undefined ? { managerId: sellerKey } : {};
   const where = branchId ? { branchId } : {};
   const inPeriod = between ? { createdAt: between } : {};
   const LIMIT = 500;
@@ -202,25 +206,25 @@ export default async function SalesPage({ searchParams }: PageProps<"/dashboard/
     viewer.role === "ADMIN" ? prisma.refund.aggregate({ where: inPeriod, _sum: { amount: true } }) : null,
   ]);
 
-  const nameOf = (id: string | null) => (id ? (staff.find((u) => u.id === id)?.name ?? staff.find((u) => u.id === id)?.email ?? "—") : "без менеджера");
+  const nameOf = (id: string | null) => (id && id !== NO_SELLER ? (staff.find((u) => u.id === id)?.name ?? staff.find((u) => u.id === id)?.email ?? "—") : "без менеджера");
   interface Line { id: string | null; count: number; amount: number; received: number }
   const sumUp = (list: Line[]) => list.reduce((t, m) => ({ count: t.count + m.count, amount: t.amount + m.amount, received: t.received + m.received }), { count: 0, amount: 0, received: 0 });
   /** Orders and money grouped by one key, with the other filter applied. */
-  const group = (key: "managerId" | "branchId", other: "managerId" | "branchId", only: string) => {
+  const group = (key: "managerId" | "branchId", other: "managerId" | "branchId", only: string | null | undefined) => {
     const map = new Map<string, Line>();
     const row = (id: string | null) => {
       const k = id ?? "";
       if (!map.has(k)) map.set(k, { id, count: 0, amount: 0, received: 0 });
       return map.get(k)!;
     };
-    for (const o of orders) if (!only || o[other] === only) { const l = row(o[key]); l.count += o._count._all; l.amount += o._sum.amount ?? 0; }
-    for (const p of money) if (!only || p.sale[other] === only) row(p.sale[key]).received += p.amount;
+    for (const o of orders) if (only === undefined || o[other] === only) { const l = row(o[key]); l.count += o._count._all; l.amount += o._sum.amount ?? 0; }
+    for (const p of money) if (only === undefined || p.sale[other] === only) row(p.sale[key]).received += p.amount;
     return [...map.values()];
   };
-  const managers = group("managerId", "branchId", branchId).sort((a, b) => b.received - a.received || b.amount - a.amount);
-  const byBranch = group("branchId", "managerId", managerId);
-  const total = sumUp(managerId ? managers.filter((m) => m.id === managerId) : managers);
-  const refunded = money.filter((p) => p.amount < 0 && (!managerId || p.sale.managerId === managerId) && (!branchId || p.sale.branchId === branchId)).reduce((n, p) => n - p.amount, 0);
+  const managers = group("managerId", "branchId", branchId || undefined).sort((a, b) => b.received - a.received || b.amount - a.amount);
+  const byBranch = group("branchId", "managerId", sellerKey);
+  const total = sumUp(sellerKey !== undefined ? managers.filter((m) => m.id === sellerKey) : managers);
+  const refunded = money.filter((p) => p.amount < 0 && (sellerKey === undefined || p.sale.managerId === sellerKey) && (!branchId || p.sale.branchId === branchId)).reduce((n, p) => n - p.amount, 0);
   // Branch lines in a fixed order: the schools, the online branches, then the autodrom; empty ones are shown too.
   const lineOf = (id: string) => byBranch.find((l) => l.id === id) ?? { id, count: 0, amount: 0, received: 0 };
   const strays = byBranch.filter((l) => !l.id || !places.some((b) => b.id === l.id));
@@ -254,7 +258,7 @@ export default async function SalesPage({ searchParams }: PageProps<"/dashboard/
         {canPick && (
           <form method="get" action="/dashboard/sales">
             {hidden(["manager"])}
-            <Select name="manager" defaultValue={managerId} autoSubmit aria-label="Менеджер" className="w-52 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-gray-900" options={[{ value: "", label: "Все менеджеры" }, ...staff.map((u) => ({ value: u.id, label: u.name ?? u.email ?? "—" }))]} />
+            <Select name="manager" defaultValue={managerId} autoSubmit aria-label="Менеджер" className="w-52 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-gray-900" options={[{ value: "", label: "Все менеджеры" }, ...staff.map((u) => ({ value: u.id, label: u.name ?? u.email ?? "—" })), { value: NO_SELLER, label: "Без менеджера — пришли сами" }]} />
           </form>
         )}
         {places.length > 1 && (
@@ -309,13 +313,13 @@ export default async function SalesPage({ searchParams }: PageProps<"/dashboard/
       {canPick && managers.length > 0 && (
         <div className="mb-6">
           <h2 className="mb-2 text-base font-semibold text-gray-900">По менеджерам · {period.label}{branchId ? ` · ${branchName(branchId)}` : ""}</h2>
-          <Table head={["Менеджер", "Заказов", "На сумму", "Получено денег", "Доля в деньгах"]}>
+          <Table head={["Кто продал", "Заказов", "На сумму", "Получено денег", "Доля в деньгах"]}>
             {managers.map((m) => {
               const all = managers.reduce((n, x) => n + x.received, 0);
-              const on = managerId !== "" && m.id === managerId;
+              const on = sellerKey !== undefined && m.id === sellerKey;
               return (
                 <tr key={m.id ?? "none"} className={on ? "bg-emerald-50/60" : "hover:bg-gray-50"}>
-                  <Td>{m.id ? <Link href={on ? href({}, ["manager"]) : href({ manager: m.id })} className="font-medium text-gray-900 hover:underline">{nameOf(m.id)}</Link> : <span className="text-gray-500">без менеджера</span>}{on && <span className="ml-2"><Badge tone="green">выбран</Badge></span>}</Td>
+                  <Td><Link href={on ? href({}, ["manager"]) : href({ manager: m.id ?? NO_SELLER })} className="font-medium text-gray-900 hover:underline">{m.id ? nameOf(m.id) : "Без менеджера"}</Link>{!m.id && <span className="ml-2 text-xs text-gray-500">клиенты пришли сами</span>}{on && <span className="ml-2"><Badge tone="green">выбран</Badge></span>}</Td>
                   <Td className="tabular-nums">{m.count}</Td>
                   <Td className="tabular-nums">{fmtMoney(m.amount)}</Td>
                   <Td className="font-medium tabular-nums text-gray-900">{fmtMoney(m.received)}</Td>
@@ -338,7 +342,7 @@ export default async function SalesPage({ searchParams }: PageProps<"/dashboard/
       )}
 
       <h2 className="mb-2 text-base font-semibold text-gray-900">Заказы · {suffix}</h2>
-      <Table head={["Дата", "Студент", "Состав", "Сумма", "Оплата", "Менеджер", "Филиал"]} empty="За эти дни заказов нет — выберите другой период или «Всё время»">
+      <Table head={["Дата", "Студент", "Состав", "Сумма", "Оплата", "Кто продал", "Филиал"]} empty="За эти дни заказов нет — выберите другой период или «Всё время»">
         {sales.slice(0, LIMIT).map((s) => {
           const st = orderState(s);
           return (
@@ -354,7 +358,7 @@ export default async function SalesPage({ searchParams }: PageProps<"/dashboard/
                 <Badge tone={STATUS_TONE[st.status]}>{ORDER_STATUS_LABEL[st.status]}</Badge>
                 {st.status === "PREPAID" && <div className="mt-0.5 text-xs text-gray-500">внесено {fmtMoney(st.paid)}</div>}
               </Td>
-              <Td className="text-gray-600">{s.manager?.name ?? "—"}</Td>
+              <Td className="text-gray-600">{s.manager?.name ?? "без менеджера"}</Td>
               <Td className="text-gray-600">{s.branch?.name ?? "—"}</Td>
             </tr>
           );

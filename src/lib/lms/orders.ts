@@ -93,7 +93,7 @@ export async function currentPriceList(db: Db, branchId: string): Promise<{ id: 
  * order goes to the friend's deal, never to the owner's.
  * A student without a phone and without a chat has no deal — the order then lives only in the LMS.
  */
-export async function resolveLead(tx: Tx, o: { studentId: string; leadId?: string | null; authorId: string; saleId?: string }): Promise<string | null> {
+export async function resolveLead(tx: Tx, o: { studentId: string; leadId?: string | null; authorId: string; /** Who looks after a deal created here, when that is not the author. */ keeperId?: string | null; saleId?: string }): Promise<string | null> {
   const student = await tx.student.findUniqueOrThrow({ where: { id: o.studentId }, select: { id: true, name: true, phone: true } });
   const open = { kind: { in: ["INBOX", "OPEN"] as ("INBOX" | "OPEN")[] } };
   const free = async (leadId: string) => {
@@ -147,7 +147,7 @@ export async function resolveLead(tx: Tx, o: { studentId: string; leadId?: strin
   const reuse = latest ? await tx.lead.findFirst({ where: { ...wonWithoutOrder, id: latest.id }, select: { id: true } }) : null;
   if (reuse) return reuse.id;
 
-  const lead = await startNewDeal(tx, contact, { authorId: o.authorId, why: "Сделка создана при оформлении продажи" });
+  const lead = await startNewDeal(tx, contact, { authorId: o.authorId, responsibleId: o.keeperId, why: "Сделка создана при оформлении продажи" });
   return free(lead.id);
 }
 
