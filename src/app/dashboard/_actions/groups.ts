@@ -8,10 +8,12 @@ import { withinBranchHours } from "@/lib/lms/availability";
 import { assertBookable, scheduleTx } from "@/lib/lms/booking";
 import { logChange, syncGroup, unplacedMinutes } from "@/lib/lms/course";
 import { courseHours, planMinutes, plannedSlot, planProblems, THEORY_COURSE_MIN, type PlannedLesson } from "@/lib/lms/schedule";
-import { conflictMessage, conflictsBySlot, findConflicts, getBalance, type Db } from "@/lib/lms/queries";
+import { conflictsBySlot } from "@/lib/lms/queries";
 import { syncOverbookedTasks } from "@/lib/lms/tasks";
-import { orderState } from "@/lib/lms/pricing";
-import { fmtDate, fmtHours, fmtMoney, fmtRange, minutesBetween, SLOT_MIN, todayLocal } from "@/lib/lms/time";
+import { emit } from "@/lib/crm/bus";
+import { leaveGroup, placeInGroup } from "@/lib/lms/group-place";
+import { announceGroup } from "@/lib/lms/group-watch";
+import { fmtDate, fmtHours, fmtRange } from "@/lib/lms/time";
 import { date, formAction, int, opt, req, str, time, UserError } from "./util";
 
 async function loadRoomTeacher(fd: FormData, branchId: string) {
@@ -25,6 +27,8 @@ async function loadRoomTeacher(fd: FormData, branchId: string) {
   }
   return { room, teacherId };
 }
+
+const readLanguage = (fd: FormData): "RU" | "KK" | null => (["RU", "KK"] as const).find((l) => l === str(fd, "language")) ?? null;
 
 /** The lessons a form sends: a JSON list of { date, startTime, minutes }, returned in time order. */
 function readPlan(fd: FormData): PlannedLesson[] {
@@ -99,6 +103,8 @@ export const createGroup = formAction(async (fd) => {
   assertBranch(viewer, branchId);
   const { room, teacherId } = await loadRoomTeacher(fd, branchId);
 
+  const language = readLanguage(fd);
+  if (!language) throw new UserError("Выберите язык обучения группы");
   const plan = readPlan(fd);
   assertPlan(plan, THEORY_COURSE_MIN);
   const slots = plan.map(plannedSlot);
@@ -107,7 +113,7 @@ export const createGroup = formAction(async (fd) => {
     await assertBookable({ branchId, slots, teacherId, roomId: room.id }, tx);
     const g = await tx.group.create({
       data: {
-        name: "", branchId, teacherId, roomId: room.id,
+        name: "", branchId, teacherId, roomId: room.id, language,
         totalMinutes: THEORY_COURSE_MIN, firstLessonAt: slots[0].startsAt, durationMin: plan[0].minutes, weekdays: [], lessonCount: plan.length,
       },
     });
@@ -120,6 +126,8 @@ export const createGroup = formAction(async (fd) => {
     await logChange(tx, { branchId, groupId: g.id, authorId: viewer.id, summary: `Группа создана: ${plan.length} занятий, ${fmtHours(planMinutes(plan))} из ${fmtHours(THEORY_COURSE_MIN)}` });
     return g;
   });
+  // Whoever waits for exactly such a group hears about it from their own manager.
+  await announceGroup(group.id).catch((e) => console.error("[lms] announcing a new group failed", group.id, e));
   redirect(`/dashboard/groups/${group.id}`);
 });
 
@@ -187,6 +195,7 @@ export const updateGroup = formAction(async (fd) => {
   const group = await prisma.group.findUniqueOrThrow({ where: { id: req(fd, "id", "id") } });
   assertBranch(viewer, group.branchId);
   const { room, teacherId } = await loadRoomTeacher(fd, group.branchId);
+  const language = readLanguage(fd);
 
   await scheduleTx(async (tx) => {
     const future = await tx.lesson.findMany({
@@ -203,7 +212,7 @@ export const updateGroup = formAction(async (fd) => {
       },
       tx,
     );
-    await tx.group.update({ where: { id: group.id }, data: { teacherId, roomId: room.id } });
+    await tx.group.update({ where: { id: group.id }, data: { teacherId, roomId: room.id, ...(language ? { language } : {}) } });
     await tx.lesson.updateMany({ where: { id: { in: future.map((l) => l.id) } }, data: { teacherId, roomId: room.id } });
     await syncOverbookedTasks(tx, { groupId: group.id }, viewer.id);
   });
@@ -221,13 +230,6 @@ export const deleteGroup = formAction(async (fd) => {
   redirect("/dashboard/groups");
 });
 
-/** Ends the student's current membership and drops their future lessons in that group. */
-async function leaveGroup(db: Db, membershipId: string, groupId: string, studentId: string) {
-  const now = new Date();
-  await db.groupMembership.update({ where: { id: membershipId }, data: { leftAt: now } });
-  await db.attendance.deleteMany({ where: { studentId, lesson: { groupId, startsAt: { gt: now } } } });
-}
-
 /**
  * Branch manager adds a student to a group. A student sits in one group at a time, so
  * if they're in another group they are moved (when the viewer may manage that branch).
@@ -236,65 +238,13 @@ export const addStudentToGroup = formAction(async (fd) => {
   const viewer = await requireRole("ADMIN", "BRANCH_MANAGER");
   const groupId = req(fd, "groupId", "Группа");
   const studentId = req(fd, "studentId", "Студент");
-
-  const result = await scheduleTx(async (tx) => {
-    const group = await tx.group.findUniqueOrThrow({
-      where: { id: groupId },
-      include: { room: true, _count: { select: { memberships: { where: { leftAt: null } } } } },
-    });
-    assertBranch(viewer, group.branchId);
-    const student = await tx.student.findUniqueOrThrow({ where: { id: studentId } });
-
-    const current = await tx.groupMembership.findFirst({ where: { studentId, leftAt: null }, include: { group: true } });
-    if (current?.groupId === group.id) throw new UserError("Студент уже в этой группе");
-    if (group._count.memberships >= group.room.capacity) {
-      throw new UserError(`Группа заполнена: аудитория «${group.room.name}» вмещает ${group.room.capacity}`);
-    }
-    if (current && !canManageBranch(viewer, current.group.branchId)) {
-      throw new UserError(`Студент сейчас в «${current.group.name}» другого филиала — его должен убрать менеджер того филиала`);
-    }
-
-    const now = new Date();
-    const balance = await getBalance(studentId, tx);
-    // Moving frees up the old group's future lessons, so count their hours back in.
-    const freedLessons = current
-      ? await tx.lesson.findMany({
-          where: { groupId: current.groupId, startsAt: { gt: now }, status: "SCHEDULED", attendances: { some: { studentId, status: { not: "EXCUSED" } } } },
-          select: { startsAt: true, endsAt: true },
-        })
-      : [];
-    const available = balance.theory.available + freedLessons.reduce((n, l) => n + minutesBetween(l.startsAt, l.endsAt), 0);
-    if (available < SLOT_MIN) throw new UserError(`У ${student.name} нет оплаченных часов теории. Сначала оформите продажу.`);
-
-    const future = await tx.lesson.findMany({
-      where: { groupId: group.id, startsAt: { gt: now }, status: "SCHEDULED" },
-      select: { id: true, startsAt: true, endsAt: true },
-      orderBy: { startsAt: "asc" },
-    });
-    const oldLessons = current ? (await tx.lesson.findMany({ where: { groupId: current.groupId }, select: { id: true } })).map((l) => l.id) : [];
-    const clashes = await findConflicts({ slots: future, studentIds: [studentId], excludeLessonIds: oldLessons }, tx);
-    if (clashes.length) throw new UserError(`Пересечения: ${conflictMessage(clashes)}`);
-
-    if (current) await leaveGroup(tx, current.id, current.groupId, studentId);
-    await tx.groupMembership.create({ data: { groupId: group.id, studentId } });
-    await tx.attendance.createMany({ data: future.map((l) => ({ lessonId: l.id, studentId })), skipDuplicates: true });
-
-    const moved = current ? ` Переведён(а) из «${current.group.name}».` : "";
-    const ahead = future.reduce((n, l) => n + minutesBetween(l.startsAt, l.endsAt), 0);
-    const short = ahead > available ? ` Внимание: оплачено ${fmtHours(available)}, а в группе впереди ${fmtHours(ahead)}.` : "";
-    // A seat is taken with a debt still open: nothing is blocked, but the promised day has to fit the start of the group.
-    const startDay = todayLocal(group.firstLessonAt);
-    const owing = (await tx.sale.findMany({ where: { studentId, cancelledAt: null, theoryFormat: "OFFLINE" }, select: { amount: true, cancelledAt: true, dueDay: true, payments: { select: { amount: true, cancelledAt: true } } } }))
-      .map((s) => ({ due: orderState(s).due, dueDay: s.dueDay })).filter((s) => s.due > 0);
-    const debt = owing.reduce((n, s) => n + s.due, 0);
-    const late = owing.some((s) => !s.dueDay || s.dueDay > startDay);
-    const owes = debt > 0
-      ? ` Долг ${fmtMoney(debt)}: ${startDay <= todayLocal() ? "группа уже идёт — договоритесь об оплате" : late ? `доплата нужна до начала группы (${fmtDate(group.firstLessonAt)}) — перенесите день доплаты в заказе` : `обещал доплатить до начала группы (${fmtDate(group.firstLessonAt)})`}.`
-      : "";
-    return `${group.name}: записан(а) ${student.name}.${moved}${short}${owes}`;
-  });
+  const group = await prisma.group.findUniqueOrThrow({ where: { id: groupId }, select: { branchId: true } });
+  assertBranch(viewer, group.branchId);
+  // The people who run the branch decide whom to seat: the prepayment rule binds the sellers, not them.
+  const placed = await scheduleTx((tx) => placeInGroup(tx, { groupId, studentId, authorId: viewer.id, mayMove: (branchId) => canManageBranch(viewer, branchId), needPrepaid: false }));
+  for (const leadId of placed.leadIds) emit({ kind: "lead", leadId });
   refresh();
-  return { message: result };
+  return { message: placed.message };
 });
 
 export const removeStudentFromGroup = formAction(async (fd) => {

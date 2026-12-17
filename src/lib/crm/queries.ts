@@ -7,6 +7,7 @@ import { dueLabel, dueState } from "@/lib/lms/due";
 import { certState, contentsText, orderState } from "@/lib/lms/pricing";
 import { todayLocal } from "@/lib/lms/time";
 import { leadTrials } from "@/lib/lms/trials";
+import { studyOf } from "@/lib/lms/group-pool";
 
 export const PAGE_LEADS = 30;
 export const PAGE_MESSAGES = 60;
@@ -34,12 +35,14 @@ export function toCard(l: CardRow): LeadCardDTO {
   };
 }
 
-/** Adds the trial patch to a page of cards (one query for all of them). */
+/** Adds the trial patch and the group patch to a page of cards (one round of queries for all of them). */
 export async function withTrials(cards: LeadCardDTO[]): Promise<LeadCardDTO[]> {
-  const trials = await leadTrials(cards.map((c) => c.id));
+  const ids = cards.map((c) => c.id);
+  const [trials, study] = await Promise.all([leadTrials(ids), studyOf(ids)]);
   return cards.map((c) => {
     const t = trials.get(c.id);
-    return t ? { ...c, trial: { state: t.state, startsAt: t.startsAt, reschedules: t.reschedules, noShowReason: t.noShowReason } } : c;
+    const s = study.get(c.id);
+    return t || s ? { ...c, ...(t ? { trial: { state: t.state, startsAt: t.startsAt, reschedules: t.reschedules, noShowReason: t.noShowReason } } : {}), ...(s ? { study: s } : {}) } : c;
   });
 }
 

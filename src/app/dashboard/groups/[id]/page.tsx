@@ -238,6 +238,7 @@ export default async function GroupPage({ params }: PageProps<"/dashboard/groups
         <Card title="Настройки группы" className="h-fit">
           <ActionForm action={updateGroup}>
             <input type="hidden" name="id" value={group.id} />
+            <SelectField label="Язык обучения" name="language" options={[{ id: "RU", name: "Русский" }, { id: "KK", name: "Казахский" }]} value={group.language} required={false} placeholder="— не указан —" hint={group.language ? "По нему клиентам подбирают группу" : "Не указан: группу предлагают клиентам с любым языком. Укажите, чтобы подбор был точным."} />
             <SelectField label="Преподаватель" name="teacherId" options={teachers} value={group.teacherId} required={false} placeholder="— не назначен —" />
             <RoomField rooms={rooms} value={group.roomId} />
             <p className="text-xs text-gray-500">Смена преподавателя или аудитории применяется ко всем будущим занятиям (с проверкой занятости).</p>

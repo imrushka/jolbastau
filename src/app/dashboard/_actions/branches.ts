@@ -64,6 +64,18 @@ export const updateBranch = formAction(async (fd) => {
   return { message: "Сохранено" };
 });
 
+/** The smallest group a branch opens: how many prepaid people with matching hours make «можно открывать». */
+export const setGroupMin = formAction(async (fd) => {
+  const viewer = await requireRole("ADMIN", "BRANCH_MANAGER");
+  const id = req(fd, "branchId", "Филиал");
+  assertBranch(viewer, id);
+  const groupMin = int(fd, "groupMin", { min: 1, label: "Минимум" });
+  if (groupMin > 30) throw new UserError("Минимум — от 1 до 30 человек");
+  await prisma.branch.update({ where: { id }, data: { groupMin } });
+  refresh();
+  return { message: `Группу предлагаем открыть, когда с предоплатой ждут ${groupMin} чел.` };
+});
+
 export const deleteBranch = formAction(async (fd) => {
   await requireRole("ADMIN");
   const id = req(fd, "id", "id");

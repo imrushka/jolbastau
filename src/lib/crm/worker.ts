@@ -5,6 +5,7 @@ import { flushOutbox } from "./outbound";
 import { getSettings } from "./settings";
 import { askTrialOutcomes } from "@/lib/lms/trial-settle";
 import { askGroupDebts } from "@/lib/lms/due-watch";
+import { watchPool } from "@/lib/lms/group-watch";
 
 interface WorkerState { timer?: NodeJS.Timeout; busy: boolean; lastPrune: number; lastTrials?: number; lastDebts?: number }
 const g = globalThis as unknown as { crmWorker?: WorkerState };
@@ -46,6 +47,8 @@ async function tick(state: WorkerState) {
     if (Date.now() - (state.lastDebts ?? 0) > 300_000) {
       state.lastDebts = Date.now();
       await askGroupDebts();
+      // The waiting pool: prepayments to ask for, groups that can be opened.
+      await watchPool();
     }
 
     if (Date.now() - state.lastPrune > 3600_000) {

@@ -40,6 +40,8 @@ export interface LeadCardDTO {
   nextTaskAt: string | null;
   /** Set on a card shown in «Неразобранное» for a closed deal whose client has written again. */
   returned?: { kind: "WON" | "LOST"; stageName: string } | null;
+  /** Where the person stands with their theory group (offline course only), for the patch on the card. */
+  study?: { state: "LOOKING" | "WAITING" | "STUDYING" | "PAUSED"; text: string | null } | null;
   /** The deal's current trial, for the patch on the card. */
   trial?: { state: TrialState; startsAt: string; reschedules: number; noShowReason?: string | null } | null;
   contact: { id: string; name: string; phone: string | null } & ChatSummary;

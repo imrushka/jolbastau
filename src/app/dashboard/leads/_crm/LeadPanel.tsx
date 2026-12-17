@@ -13,6 +13,7 @@ import { toast } from "../../_ui/toast";
 import { TrialPatch } from "../../_ui/trial-bits";
 import { TrialDialog, type TrialDialogMode } from "../../_ui/trial-dialog";
 import { Composer, Feed } from "./Feed";
+import { GroupBox } from "./GroupBox";
 
 // Opening a lead a second time (or after hovering its card) is instant; fresh data replaces it a moment later.
 const cache = new Map<string, LeadFullDTO>();
@@ -621,6 +622,7 @@ function Info({ data, meta, patch, act, onOpenLead, onClose, onGone, error }: {
       {dialog && <TrialDialog mode={dialog} onClose={() => setDialog(null)} onDone={() => void act(async () => {})} />}
 
       {data.order && <OrderBox order={data.order} />}
+      <GroupBox leadId={lead.id} rev={`${data.events.length}:${data.order?.id ?? ""}:${data.order?.paid ?? 0}:${data.order?.status ?? ""}`} closedLost={stage?.kind === "LOST"} saleHref={data.order && data.order.status !== "CANCELLED" ? `/dashboard/sales/${data.order.id}` : `/dashboard/sales/new?lead=${lead.id}`} />
 
       <div className="border-b border-gray-100 px-4 py-2.5">
         <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-gray-400">Задачи</p>

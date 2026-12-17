@@ -4,10 +4,12 @@ import { prisma } from "@/lib/prisma";
 import { canSee, canSellFor, requireSection } from "@/lib/lms/access";
 import { CERT_LABEL, certState, contentsText, ORDER_STATUS_LABEL, orderState, parsePrices, PAY_METHODS } from "@/lib/lms/pricing";
 import { dayText, dueState, groupRisk } from "@/lib/lms/due";
+import { fits, type DayPattern, type WishLang } from "@/lib/lms/group-match";
+import { groupOffers, offerText, offerWhen } from "@/lib/lms/group-pool";
 import { sellableBranches } from "@/lib/lms/order-view";
 import { fmtDate, fmtDateTime, fmtMoney, todayLocal } from "@/lib/lms/time";
 import { NO_SELLER, NO_SELLER_LABEL, SELLER_ROLES } from "@/lib/lms/seller";
-import { addPayment, cancelSale, markOrder, moveDueDay, setOrderDate, setOrderPeople, undoPayment, updateOrder } from "../../_actions/orders";
+import { addPayment, cancelSale, markOrder, moveDueDay, seatFromOrder, setOrderDate, setOrderPeople, undoPayment, updateOrder } from "../../_actions/orders";
 import { DateInput, Select } from "../../_ui/controls";
 import { ActionForm, ConfirmButton, SubmitButton } from "../../_ui/form";
 import { Badge, Card, Field, inputCls, PageHeader } from "../../_ui/ui";
@@ -25,7 +27,7 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
     include: {
       student: { include: { memberships: { where: { leftAt: null }, include: { group: true } } } },
       branch: true, priceList: true, manager: { select: { name: true } },
-      lead: { select: { id: true, number: true, responsibleId: true, stage: { select: { name: true } }, responsible: { select: { name: true, email: true } } } },
+      lead: { select: { id: true, number: true, responsibleId: true, groupWish: true, stage: { select: { name: true } }, responsible: { select: { name: true, email: true } } } },
       payments: { include: { author: { select: { name: true } } }, orderBy: { createdAt: "asc" } },
     },
   });
@@ -50,6 +52,11 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
   const capDay = groupDay && groupDay >= today ? groupDay : null;
   const risk = state.due > 0 && state.status !== "CANCELLED" ? groupRisk(groupDay, today) : null;
   const workDays = sale.branch?.workDays ?? [1, 2, 3, 4, 5, 6, 7];
+  // An offline course whose student sits in no group: a seat can be taken right here, once something is paid.
+  const seatable = sale.theoryFormat === "OFFLINE" && state.status !== "CANCELLED" && !group && !!sale.branchId;
+  const wish = sale.lead?.groupWish && !sale.lead.groupWish.closedAt ? { days: sale.lead.groupWish.days as DayPattern[], fromMin: sale.lead.groupWish.fromMin, toMin: sale.lead.groupWish.toMin, lang: sale.lead.groupWish.lang as WishLang } : null;
+  const offers = seatable ? (await groupOffers(prisma, { branchId: sale.branchId! })).filter((g) => g.seatsLeft > 0).map((g) => ({ ...g, suits: wish ? fits(wish, g) : false })).sort((a, b) => Number(b.suits) - Number(a.suits)) : [];
+
   // Who sold and who looks after the deal can be corrected afterwards — on any order, also a paid or cancelled one —
   // by the administrator only: the share of every payment moves with the seller.
   const staff = viewer.role === "ADMIN"
@@ -232,6 +239,30 @@ export default async function OrderPage({ params }: PageProps<"/dashboard/sales/
                   </div>
                 ))}
               </div>
+            </Card>
+          )}
+
+          {seatable && (
+            <Card title="Группа" actions={<Badge tone="amber">ищет группу</Badge>}>
+              {state.paid <= 0 ? (
+                <p className="text-sm text-gray-600">Место в группе занимается после предоплаты. Примите оплату — и здесь появится выбор группы.</p>
+              ) : offers.length === 0 ? (
+                <p className="text-sm text-gray-600">В филиале нет группы со свободными местами. {sale.lead ? <>Запишите, когда клиенту удобно, <Link href={`/dashboard/leads?lead=${sale.lead.id}`} className="font-medium underline">в сделке, в блоке «Группа»</Link> — он попадёт в набор.</> : "Создайте группу в разделе «Группы»."}</p>
+              ) : (
+                <ActionForm action={seatFromOrder} className="flex flex-col gap-3">
+                  <input type="hidden" name="saleId" value={sale.id} />
+                  <Field label="Записать в группу" hint={wish ? "Сверху — группы, которые подходят под записанные пожелания клиента" : "Чтобы видеть, какие группы подходят, запишите пожелания в сделке, в блоке «Группа»"}>
+                    <Select name="groupId" required defaultValue="" options={[{ value: "", label: "— выберите группу —" }, ...offers.map((g) => ({ value: g.id, label: `${g.suits ? "✓ " : ""}${g.name} · ${offerText(g)} · ${offerWhen(g)}` }))]} />
+                  </Field>
+                  <div><SubmitButton>Записать</SubmitButton></div>
+                </ActionForm>
+              )}
+              {sale.lead && offers.length > 0 && state.paid > 0 && <p className="mt-3 text-xs text-gray-500">Не подходит ни одна? Запишите, когда клиенту удобно, <Link href={`/dashboard/leads?lead=${sale.lead.id}`} className="underline">в сделке</Link> — он попадёт в набор новой группы.</p>}
+            </Card>
+          )}
+          {sale.theoryFormat === "OFFLINE" && group && state.status !== "CANCELLED" && (
+            <Card title="Группа">
+              <p className="text-sm">{canSee(viewer, "groups") ? <Link href={`/dashboard/groups/${group.id}`} className="font-medium text-gray-900 hover:underline">{group.name}</Link> : <span className="font-medium text-gray-900">{group.name}</span>} <span className="text-gray-600">· {group.firstLessonAt > new Date() ? `старт ${fmtDate(group.firstLessonAt)}` : "идёт"}</span></p>
             </Card>
           )}
 

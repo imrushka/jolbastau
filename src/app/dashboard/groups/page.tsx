@@ -3,7 +3,9 @@ import { prisma } from "@/lib/prisma";
 import { branchFilter, requireSection } from "@/lib/lms/access";
 import { courseHours, teacherWarning } from "@/lib/lms/schedule";
 import { fmtDate, fmtHours, fmtTime, hoursNumber, WEEKDAY_SHORT } from "@/lib/lms/time";
+import { LANG_LABEL } from "@/lib/lms/group-match";
 import { Badge, LinkButton, PageHeader, Table, Td } from "../_ui/ui";
+import { GroupTabs } from "./group-tabs";
 
 export default async function GroupsPage() {
   const viewer = await requireSection("groups");
@@ -20,9 +22,12 @@ export default async function GroupsPage() {
     orderBy: { firstLessonAt: "desc" },
   });
 
+  const waiting = await prisma.groupWish.count({ where: { closedAt: null, ...branchFilter(viewer), lead: { stage: { kind: { not: "LOST" } } } } });
+
   return (
     <>
       <PageHeader title="Группы" subtitle="Теоретические группы и их расписание" actions={<LinkButton href="/dashboard/groups/new">Создать группу</LinkButton>} />
+      <GroupTabs tab="groups" waiting={waiting} />
       <Table head={["Группа", "Филиал", "Преподаватель", "Расписание", "Студенты", "Проведено", "Период"]} empty="Групп пока нет">
         {groups.map((g) => {
           const h = courseHours(g.totalMinutes, g.lessons);
@@ -45,6 +50,7 @@ export default async function GroupsPage() {
               </Td>
               <Td className="whitespace-nowrap text-gray-600">
                 {g.weekdays.map((d) => WEEKDAY_SHORT[d - 1]).join(", ")} · с {fmtTime(g.firstLessonAt)} · занятий: {count}
+                <p className={`text-xs ${g.language ? "text-gray-500" : "text-amber-700"}`}>{g.language ? LANG_LABEL[g.language] : "язык не указан"}</p>
                 {h.unplaced > 0 && <p className="text-xs text-amber-700">не расставлено {fmtHours(h.unplaced)}</p>}
               </Td>
               <Td className={over ? "font-semibold text-red-600" : ""}>{g._count.memberships}/{g.room.capacity}</Td>

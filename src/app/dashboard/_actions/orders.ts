@@ -9,6 +9,8 @@ import { cancelOrder, cancelPayment, currentPriceList, launchCert, lockSale, rec
 import { branchRule, isDrivingPackage, MIN_PAYMENT, orderState, parsePrices, priceOrder, type OrderInput, type PriceData } from "@/lib/lms/pricing";
 import { THEORY_COURSE_MIN } from "@/lib/lms/schedule";
 import { dealKeeper, NO_SELLER, pickSeller, SELLER_ROLES } from "@/lib/lms/seller";
+import { scheduleTx } from "@/lib/lms/booking";
+import { placeInGroup } from "@/lib/lms/group-place";
 import { heldByPurchaseTx } from "@/lib/lms/trials";
 import { fmtDate, fmtMoney, parseLocal, todayLocal } from "@/lib/lms/time";
 import { bool, date, formAction, int, opt, req, str, UserError } from "./util";
@@ -251,6 +253,28 @@ export const moveDueDay = formAction(async (fd) => {
   if (leadId) emit({ kind: "lead", leadId });
   refresh();
   return { message: "День доплаты сохранён" };
+});
+
+/**
+ * A seat in a theory group, taken from the order: the client has just paid something and the group that
+ * suits them has room. Sellers seat a client who sits nowhere; moving between groups stays with the branch.
+ */
+export const seatFromOrder = formAction(async (fd) => {
+  const viewer = await requireRole("ADMIN", "BRANCH_MANAGER", "SALES");
+  const saleId = req(fd, "saleId", "Заказ");
+  const groupId = req(fd, "groupId", "Группа");
+  const [sale, group] = await Promise.all([
+    prisma.sale.findUnique({ where: { id: saleId }, select: { studentId: true, managerId: true, theoryFormat: true, cancelledAt: true, branch: true } }),
+    prisma.group.findUnique({ where: { id: groupId }, select: { branchId: true } }),
+  ]);
+  if (!sale || !group || sale.cancelledAt) throw new UserError("Заказ или группа не найдены");
+  if (sale.theoryFormat !== "OFFLINE") throw new UserError("В группу записывают по заказу с очной теорией");
+  if (viewer.role === "SALES" && sale.managerId !== viewer.id) throw new AccessError("Это не ваш заказ");
+  if (viewer.role === "BRANCH_MANAGER" && !(sale.branch && canSellFor(viewer, sale.branch) && viewer.branchId === group.branchId)) throw new AccessError("Это не ваш филиал");
+  const placed = await scheduleTx((tx) => placeInGroup(tx, { groupId, studentId: sale.studentId, authorId: viewer.id, mayMove: null, needPrepaid: true }));
+  for (const leadId of placed.leadIds) emit({ kind: "lead", leadId });
+  refresh();
+  return { message: placed.message };
 });
 
 /**

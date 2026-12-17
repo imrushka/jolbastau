@@ -9,6 +9,7 @@ import { useReadMenu } from "./ReadMenu";
 import { TRIAL_STAGE } from "@/lib/lms/trial-rules";
 import { Select } from "../../_ui/controls";
 import { TrialPatch } from "../../_ui/trial-bits";
+import { StudyPatch } from "./GroupBox";
 import { TrialDialog } from "../../_ui/trial-dialog";
 import { CrmBar } from "./Tabs";
 
@@ -254,6 +255,12 @@ const Card = memo(function Card({ lead, selected, showTask, now, onOpen, onDrag,
           {c.lastMessageOut && (c.lastMessageStatus === "FAILED" ? <AlertCircle size={12} className="shrink-0 text-red-600" /> : <CheckCheck size={12} className={`shrink-0 ${c.lastMessageStatus === "READ" ? "text-sky-500" : "text-gray-400"}`} />)}
           <span className="truncate">{c.lastMessageText}</span>
           {c.unread > 0 && <span className="ml-auto shrink-0 rounded-full bg-emerald-500 px-1.5 text-[10px] font-bold leading-4 text-white">{c.unread}</span>}
+        </p>
+      )}
+      {lead.study && !lead.returned && (
+        <p className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-gray-600">
+          <StudyPatch state={lead.study.state} small />
+          {lead.study.text && <span className="truncate">{lead.study.text}</span>}
         </p>
       )}
       {lead.trial && !lead.returned && (lead.trial.state === "DONE" ? (

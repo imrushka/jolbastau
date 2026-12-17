@@ -37,6 +37,7 @@ model User {
   student Student?
   sales   Sale[]   @relation("SaleManager")
   keptBranches Branch[] @relation("BranchKeeper")
+  groupWishes  GroupWish[] @relation("GroupWishAuthor")
   payments   Payment[]   @relation("PaymentAuthor")
   priceLists PriceList[] @relation("PriceListAuthor")
   refunds Refund[] @relation("RefundAuthor")
@@ -187,6 +188,8 @@ model Branch {
   autodrom       Boolean @default(false)
   /// Highest discount a manager may give on an order, in percent.
   maxDiscountPct Int     @default(20)
+  /// The smallest number of prepaid clients with matching wishes for which a new theory group is proposed.
+  groupMin       Int     @default(2)
   /// Days from launching the certificate at avtomektep.kz until it can be downloaded.
   certDays       Int     @default(75)
 
@@ -196,6 +199,7 @@ model Branch {
   lessons  Lesson[]
   sales        Sale[]
   managers     User[]                @relation("BranchManagers")
+  groupWishes  GroupWish[]
   /// Who looks after the branch's deals that have no sales manager (a client who walked in): gets the deal,
   /// its tasks and the «Доплатит до» reminder. Empty: the branch's own manager, else whoever typed the order in.
   keeperId     String?
@@ -325,6 +329,8 @@ model Group {
   /// Curriculum length in minutes (school rule: a theory course is 12 hours). The lessons
   /// are packets of these minutes; planned/conducted/unplaced are always summed from them.
   totalMinutes  Int      @default(720)
+  /// The language the group is taught in; part of matching a client to a group. Empty on groups made before it was asked.
+  language      GroupLang?
 
   memberships GroupMembership[]
   lessons     Lesson[]
@@ -354,6 +360,42 @@ model ScheduleChange {
 }
 
 /// History of a student's stays in groups. `leftAt = null` is the current group.
+enum GroupLang {
+  RU
+  KK
+}
+
+/// What a client said about a theory group that would suit them: which days, between which hours, in which
+/// language. Kept on the deal — a wish can be stated before anything is paid. Open wishes of a branch are
+/// the pool new groups are proposed from; a wish closes when the person gets a seat or withdraws it.
+model GroupWish {
+  id       String @id @default(cuid())
+  leadId   String @unique
+  lead     Lead   @relation(fields: [leadId], references: [id], onDelete: Cascade)
+  branchId String
+  branch   Branch @relation(fields: [branchId], references: [id], onDelete: Cascade)
+  /// Day patterns the client can attend: "MWF" (Mon, Wed, Fri) and/or "TTS" (Tue, Thu, Sat).
+  days     String[]
+  /// The hours of the day that work, as minutes from midnight (Almaty): a lesson has to fit between them.
+  fromMin  Int
+  toMin    Int
+  /// "RU", "KK" or "ANY".
+  lang     String  @default("ANY")
+  note     String?
+  authorId String?
+  author   User?   @relation("GroupWishAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+
+  closedAt    DateTime?
+  closeReason String?
+  /// The deal's responsible was asked to collect a prepayment: a group gathers and only this client's money is missing.
+  askedAt     DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([branchId, closedAt])
+}
+
 model GroupMembership {
   id        String    @id @default(cuid())
   groupId   String
@@ -742,6 +784,7 @@ model Lead {
   tasks  LeadTask[]
   sales  Sale[]
   trials Lesson[]
+  groupWish GroupWish?
 
   @@index([stageId, activityAt(sort: Desc)])
   @@index([contactId])

@@ -33,6 +33,7 @@ export function ScheduleBuilder({
   budget,
   from,
   initial,
+  preset,
   context,
 }: {
   /** Minutes that can be placed (the whole course, or what is left of it). */
@@ -41,14 +42,16 @@ export function ScheduleBuilder({
   from: string;
   /** Lessons to start from (re-planning); without them the template is used. */
   initial?: PlannedLesson[];
+  /** Days and start time the template opens with — a group proposed from the waiting pool. */
+  preset?: { weekdays: number[]; startTime: string; minutes?: number };
   context: BuilderContext;
 }) {
   // Template
   const [fromDate, setFromDate] = useState(initial?.[0]?.date ?? from);
   const [same, setSame] = useState(true);
-  const [weekdays, setWeekdays] = useState<number[]>([1, 3, 5]);
-  const [startTime, setStartTime] = useState("19:00");
-  const [minutes, setMinutes] = useState(120);
+  const [weekdays, setWeekdays] = useState<number[]>(preset?.weekdays.length ? preset.weekdays : [1, 3, 5]);
+  const [startTime, setStartTime] = useState(preset?.startTime ?? "19:00");
+  const [minutes, setMinutes] = useState(preset?.minutes && LENGTHS.includes(preset.minutes) ? preset.minutes : 120);
   const [perDay, setPerDay] = useState<DayPattern[]>([]);
   const [skip, setSkip] = useState<string[]>([]);
   // Hand-edited list; null = follow the template.
